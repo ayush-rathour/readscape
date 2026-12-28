@@ -1,0 +1,897 @@
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+/* without these, non-embedded and Asian fonts can render wrong or go missing */
+const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/";
+const openPdf = (data) =>
+  pdfjsLib.getDocument({
+    data,
+    cMapUrl: PDFJS + "cmaps/",
+    cMapPacked: true,
+    standardFontDataUrl: PDFJS + "standard_fonts/",
+    isEvalSupported: false, // stops a malicious PDF running code
+  }).promise;
+/* largest canvas that iPhones and iPads will draw */
+const MAX_PIXELS = 16777216;
+const $ = (id) => document.getElementById(id);
+const book = $("book"),
+  desk = $("desk"),
+  msg = $("msg"),
+  drop = $("drop");
+const PROMPT = "Or drop it anywhere here. It stays on your device.";
+msg.textContent = PROMPT;
+let pdf,
+  N = 0,
+  s = 0,
+  W,
+  H,
+  ratio,
+  double,
+  turn = null,
+  drag = null,
+  muted = false,
+  audio;
+const cache = new Map();
+const el = (cls, parent) => {
+  const d = document.createElement("div");
+  d.className = cls;
+  parent.append(d);
+  return d;
+};
+
+/* ---------- loading ---------- */
+let loadId = 0;
+async function load(file, start) {
+  const id = ++loadId;
+  $("note").textContent = "Opening your book…";
+  try {
+    const doc = await openPdf(await file.arrayBuffer());
+    const v = (await doc.getPage(1)).getViewport({ scale: 1 });
+    if (id !== loadId) return false;
+    pdf?.destroy();
+    pdf = doc;
+    N = doc.numPages;
+    ratio = v.width / v.height;
+    s = 0;
+    double = undefined;
+    $("note").textContent = "";
+    $("shelf").hidden = drop.hidden = true;
+    book.hidden = $("bar").hidden = false;
+    layout();
+    goTo(start || 1);
+    return true;
+  } catch (e) {
+    if (id === loadId)
+      $("note").textContent =
+        e.name === "PasswordException"
+          ? "This PDF is password protected. Choose an unlocked copy."
+          : "That file could not be opened. Choose a different PDF.";
+    return false;
+  }
+}
+function render(n) {
+  if (!cache.has(n)) {
+    const job = raster(pdf, n);
+    cache.set(n, job);
+    /* a failed page is tried again next time instead of staying blank */
+    job.catch(() => cache.get(n) === job && cache.delete(n));
+  }
+  return cache.get(n);
+}
+async function raster(doc, n, zoom = 1) {
+  const page = await doc.getPage(n),
+    base = page.getViewport({ scale: 1 });
+  const fit = Math.min(W / base.width, H / base.height);
+  /* one canvas pixel per screen pixel, so nothing gets resampled */
+  const dpr = Math.min(
+    devicePixelRatio * zoom,
+    Math.sqrt(MAX_PIXELS / (base.width * base.height * fit * fit)),
+  );
+  const c = document.createElement("canvas");
+  c.width = Math.floor(base.width * fit * dpr);
+  c.height = Math.floor(base.height * fit * dpr);
+  c.style.width = c.width / dpr + "px";
+  c.style.height = c.height / dpr + "px";
+  const vp = page.getViewport({ scale: fit * dpr });
+  await page.render({ canvasContext: c.getContext("2d"), viewport: vp })
+    .promise;
+  return c;
+}
+/* n = 0 is blank paper; outside the book shows nothing */
+function fill(page, n) {
+  page.dataset.n = n;
+  /* left = bound on its right edge (a lone page's blank back is mirrored) */
+  page.classList.toggle("left", double ? n % 2 === 0 : n === 0);
+  page.classList.toggle(
+    "cover",
+    N > 1 && (n === 1 || (double && n === N && N % 2 === 0)),
+  );
+  page.classList.toggle("solo", N === 1);
+  page.replaceChildren();
+  page.style.visibility = n < 0 || n > N ? "hidden" : "";
+  if (n > 0 && n <= N)
+    render(n)
+      .then((c) => {
+        if (page.dataset.n == n) page.append(c);
+      })
+      .catch(() => {});
+}
+
+/* ---------- layout ---------- */
+function layout() {
+  if (!pdf) return;
+  const page =
+    desk.clientHeight > 0
+      ? ((turn = null), (drag = null), cache.clear(), current())
+      : 1;
+  const aw = desk.clientWidth - 52, // room for the page edges
+    ah = desk.clientHeight - 16;
+  const one = Math.min(aw, ah * ratio),
+    two = Math.min(aw / 2, ah * ratio);
+  double = N > 1 && two >= one * 0.85;
+  W = 2 * Math.floor((double ? two : one) / 2);
+  H = Math.floor(W / ratio);
+  s = double ? Math.floor(page / 2) : Math.max(1, page);
+  draw();
+}
+const current = () =>
+  double === undefined ? 1 : double ? Math.max(1, s * 2) : s;
+const last = () => (double ? Math.floor(N / 2) : N);
+
+function slot(x, n) {
+  const b = el("box", book);
+  b.style.left = x + "px";
+  const p = el("page", b);
+  fill(p, n);
+  return b;
+}
+/* page outline: round outer corners; inner pages dip in a V at the spine */
+const R = 10, // outer corner
+  DIP = 9; // depth of the V
+function outlines() {
+  const e = Math.round(Math.min(96, W * 0.15));
+  const shape = (flip, dip) => {
+    const x = (v) => (flip ? W - v : v);
+    const top = dip
+      ? `M ${x(0)} ${DIP} C ${x(e * 0.08)} ${DIP * 0.4} ${x(e * 0.4)} 0 ${x(e)} 0`
+      : `M ${x(0)} 0`;
+    const end = dip
+      ? `L ${x(e)} ${H} C ${x(e * 0.4)} ${H} ${x(e * 0.08)} ${H - DIP * 0.4} ${x(0)} ${H - DIP}`
+      : `L ${x(0)} ${H}`;
+    return `path("${top} L ${x(W - R)} 0 Q ${x(W)} 0 ${x(W)} ${R} L ${x(W)} ${H - R} Q ${x(W)} ${H} ${x(W - R)} ${H} ${end} Z")`;
+  };
+  return `--r:${shape(false, true)};--l:${shape(true, true)};--cr:${shape(false)};--cl:${shape(true)}`;
+}
+/* a closed front or back cover sits in the middle */
+const centre = (i) =>
+  !double ? 0 : i === 0 ? -W / 2 : 2 * i === N ? W / 2 : 0;
+function draw() {
+  resetZoom(); // cssText below also clears the zoom styles
+  book.replaceChildren();
+  book.style.cssText = `width:${double ? 2 * W : W}px;height:${H}px;--w:${W}px;--h:${H}px;${outlines()}`;
+  book.classList.toggle("solo", N === 1);
+  $("bar").classList.toggle("solo", N === 1);
+  const R = double ? W : 0;
+  let l = double ? (s ? 2 * s : -1) : -1,
+    r = double ? 2 * s + 1 : s;
+  if (turn) {
+    const { dir } = turn;
+    if (!double) r = dir > 0 ? s + 1 : s;
+    else if (dir > 0) r = 2 * s + 3;
+    else l = s > 1 ? 2 * s - 2 : -1;
+  }
+  edges();
+  if (double) slot(0, l);
+  slot(R, r);
+  if (turn) build(R);
+  else {
+    book.style.transform = `translateX(${centre(s)}px)`;
+    if (textMode) showText();
+    $("page").value = current();
+    $("page").max = N;
+    $("total").textContent = N;
+    savePage(current());
+    for (const k of cache.keys())
+      if (Math.abs(k - current()) > 5) cache.delete(k);
+    for (let n = current() - 2; n <= current() + 4; n++)
+      if (n > 0 && n <= N) render(n).catch(() => {});
+  }
+}
+
+/* thickness of the read and unread page stacks */
+function edges() {
+  const seen = double ? Math.min(N, 2 * s + 1) : s;
+  const read = N > 1 ? (seen - 1) / (N - 1) : 1;
+  const tip = `About ${Math.round(read * 10) * 10}% read`;
+  for (const [side, part] of [
+    ["before", read],
+    ["after", 1 - read],
+  ]) {
+    const e = el("edge " + side, book);
+    /* short PDFs get thin stacks; a single sheet gets none */
+    const max = N > 1 ? Math.min(18, Math.ceil(N / 8) + 2) : 0;
+    const t = part && max ? Math.max(2, Math.round(part * max)) : 0;
+    /* tucked under the page so the rounded corners have no gap */
+    e.hidden = !t;
+    e.style.width = t + R + "px";
+    e.title = tip;
+  }
+}
+
+/* ---------- the turning sheet ---------- */
+function build(R) {
+  const { dir } = turn,
+    mirror = double && dir < 0;
+  let front,
+    back = 0;
+  if (!double) front = dir > 0 ? s : s - 1;
+  else if (dir > 0) {
+    front = 2 * s + 1;
+    back = 2 * s + 2;
+  } else {
+    front = 2 * s;
+    back = 2 * s - 1;
+  }
+  const box = el("box", book);
+  box.style.left = (mirror ? 0 : R) + "px";
+  const f = el("face", box);
+  fill(el("page", f), front);
+  const under = el("clip", box);
+  const b = el("face", box);
+  fill(el("page", b), back);
+  const over = el("clip", box);
+  const hard = (n) => n === 1 || (double && n === N && N % 2 === 0);
+  turn.rigid = hard(front) || hard(back);
+  turn.parts = {
+    box,
+    f,
+    b,
+    under,
+    over,
+    us: el("strip", under),
+    os: el("strip", over),
+    mirror,
+  };
+  paint();
+}
+/* paper bends but does not stretch */
+function limit(P) {
+  for (let i = 0; i < 3; i++)
+    for (const y of [0, H]) {
+      const max = Math.hypot(W, turn.g - y),
+        d = Math.hypot(P.x, P.y - y);
+      if (d > max) {
+        P.x *= max / d;
+        P.y = y + ((P.y - y) * max) / d;
+      }
+    }
+  return P;
+}
+function half(poly, f) {
+  const out = [];
+  poly.forEach((p, i) => {
+    const q = poly[(i + 1) % poly.length],
+      a = f(p),
+      b = f(q);
+    if (a <= 0) out.push(p);
+    if (a * b < 0) {
+      const t = a / (a - b);
+      out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    }
+  });
+  return out;
+}
+const clip = (pts, flip) =>
+  pts.length
+    ? `polygon(${pts.map((p) => `${flip ? W - p.x : p.x}px ${p.y}px`).join()})`
+    : "polygon(0 0,0 0,0 0)";
+
+function paint() {
+  const { P, g, parts, rigid, dir } = turn,
+    { f, b, under, over, us, os, mirror } = parts;
+  const phi = Math.acos(Math.max(-1, Math.min(1, P.x / W)));
+  if (double) {
+    const from = centre(s),
+      x = from + ((centre(s + dir) - from) * phi) / Math.PI;
+    book.style.transform = `translateX(${x}px)`;
+  }
+  if (rigid) {
+    const m = mirror ? -1 : 1,
+      flat = phi < Math.PI / 2;
+    under.hidden = over.hidden = true;
+    f.hidden = !flat;
+    b.hidden = flat;
+    f.style.transformOrigin = mirror ? "100% 0" : "0 0";
+    b.style.transformOrigin = mirror ? "0 0" : "100% 0";
+    f.style.transform = `rotateY(${-m * phi}rad)`;
+    b.style.transform = `translateX(${-m * W}px) rotateY(${m * (Math.PI - phi)}rad)`;
+    return;
+  }
+  const dx = W - P.x,
+    dy = g - P.y,
+    dist = Math.hypot(dx, dy);
+  const page = [
+    { x: 0, y: 0 },
+    { x: W, y: 0 },
+    { x: W, y: H },
+    { x: 0, y: H },
+  ];
+  if (dist < 0.5) {
+    f.style.clipPath = "";
+    b.hidden = under.hidden = over.hidden = true;
+    return;
+  }
+  b.hidden = under.hidden = over.hidden = false;
+  const nx = dx / dist,
+    ny = dy / dist,
+    M = { x: (W + P.x) / 2, y: (g + P.y) / 2 };
+  const side = (p) => (p.x - M.x) * nx + (p.y - M.y) * ny;
+  const flat = half(page, side),
+    flap = half(page, (p) => -side(p));
+  const k = 2 * (M.x * nx + M.y * ny),
+    a = 1 - 2 * nx * nx,
+    c = -2 * nx * ny,
+    d = 1 - 2 * ny * ny;
+  f.style.clipPath = clip(flat, mirror);
+  b.style.clipPath = clip(flap, !mirror);
+  b.style.transform = mirror
+    ? `matrix(${-a},${c},${-c},${d},${W - k * nx},${k * ny})`
+    : `matrix(${-a},${-c},${c},${d},${a * W + k * nx},${c * W + k * ny})`;
+  under.style.clipPath = clip(flap, mirror);
+  over.style.clipPath = clip(
+    flap.map((p) => {
+      const t = 2 * side(p);
+      return { x: p.x - t * nx, y: p.y - t * ny };
+    }),
+    mirror,
+  );
+  const len = Math.min(110, dist / 3) + 2,
+    lift = Math.min(1, dist / 80);
+  const angle = Math.atan2(ny, mirror ? -nx : nx),
+    x = mirror ? W - M.x : M.x;
+  const strip = (e, w, rot, bg) => {
+    e.style.cssText = `width:${w}px;height:${4 * H}px;opacity:${lift};background:${bg};transform:translate(${x}px,${M.y}px) rotate(${rot}rad) translateY(-50%)`;
+  };
+  strip(
+    us,
+    len,
+    angle,
+    "linear-gradient(90deg,rgba(60,40,20,.38),transparent)",
+  );
+  strip(
+    os,
+    len * 1.3,
+    angle + Math.PI,
+    "linear-gradient(90deg,rgba(0,0,0,.26),rgba(255,255,255,.55) 22%,rgba(0,0,0,.08) 54%,transparent)",
+  );
+}
+
+/* ---------- motion ---------- */
+function begin(dir, y) {
+  if (turn || !pdf || (dir > 0 ? s >= last() : s <= (double ? 0 : 1)))
+    return false;
+  const g = y < H / 4 ? 0 : y > H * 0.75 ? H : y;
+  turn = { dir, g, P: { x: !double && dir < 0 ? -W : W, y: g } };
+  draw();
+  return true;
+}
+function release(speed) {
+  const t = turn;
+  let phi = Math.acos(Math.max(-1, Math.min(1, t.P.x / W))),
+    v = speed,
+    off = t.P.y - t.g,
+    then = performance.now();
+  const K = t.rigid ? 22 : 34;
+  if (Math.abs(v) > 2) {
+    const min = Math.sqrt(2 * K * (1 - Math.sin(phi))) * 1.25 + 1.5;
+    v = Math.sign(v) * Math.max(Math.abs(v), min);
+  }
+  if (speed) swish(t.rigid);
+  if (matchMedia("(prefers-reduced-motion:reduce)").matches)
+    return finish(v ? v > 0 : phi > Math.PI / 2);
+  t.settling = true;
+  requestAnimationFrame(function step(now) {
+    if (turn !== t) return;
+    const dt = Math.max(0, Math.min(0.032, (now - then) / 1000));
+    then = now;
+    v += (-K * Math.cos(phi) - 1.6 * v) * dt;
+    phi += v * dt;
+    off *= Math.exp(-6 * dt);
+    if (phi <= 0 || phi >= Math.PI) return finish(phi >= Math.PI);
+    t.P = limit({ x: W * Math.cos(phi), y: t.g + off });
+    paint();
+    requestAnimationFrame(step);
+  });
+}
+function finish(over) {
+  const { dir } = turn;
+  if (!double && dir < 0) {
+    if (!over) s--;
+  } else if (over) s += dir;
+  turn = null;
+  draw();
+}
+function flip(dir, y = H) {
+  if (!begin(dir, y)) return;
+  const reverse = !double && dir < 0;
+  const phi = reverse ? Math.PI - 0.25 : 0.25;
+  turn.P = limit({
+    x: W * Math.cos(phi),
+    y: turn.g + (turn.g > H / 2 ? -1 : 1) * H * 0.06,
+  });
+  release(reverse ? -9 : 9);
+}
+
+/* ---------- zoom ---------- */
+const MAX_ZOOM = 4;
+let z = 1,
+  panX = 0,
+  panY = 0,
+  sharpTimer;
+function resetZoom() {
+  z = 1;
+  panX = panY = 0;
+  clearTimeout(sharpTimer);
+  desk.classList.remove("zoomed");
+}
+const shift = () => centre(s);
+/* keeps the point (x, y) of the screen still while zooming */
+function zoomTo(next, x, y) {
+  if (!pdf || turn) return;
+  const r = book.getBoundingClientRect(),
+    cx = r.left + r.width / 2,
+    cy = r.top + r.height / 2,
+    old = z;
+  z = Math.max(1, Math.min(MAX_ZOOM, next));
+  if (z < 1.02) z = 1;
+  const k = z / old;
+  panX += ((x ?? cx) - (cx - old * shift())) * (1 - k);
+  panY += ((y ?? cy) - cy) * (1 - k);
+  applyZoom();
+  if (z !== old) {
+    clearTimeout(sharpTimer);
+    sharpTimer = setTimeout(sharpen, 200);
+  }
+}
+function applyZoom() {
+  const spare = (size, room) => Math.max(0, (size * z - room) / 2),
+    clamp = (v, m) => Math.max(-m, Math.min(m, v)),
+    off = z * shift(),
+    mx = spare(double ? 2 * W : W, desk.clientWidth),
+    my = spare(H, desk.clientHeight);
+  panX = z === 1 ? 0 : clamp(panX + off, mx) - off;
+  panY = z === 1 ? 0 : clamp(panY, my);
+  book.style.scale = z;
+  book.style.translate = `${panX}px ${panY}px`;
+  desk.classList.toggle("zoomed", z > 1);
+}
+function pan(dx, dy) {
+  panX += dx;
+  panY += dy;
+  applyZoom();
+}
+/* redraw the visible pages with more pixels, so zoomed text stays sharp */
+function sharpen() {
+  const zoom = z;
+  for (const page of book.querySelectorAll(".page")) {
+    const n = Number(page.dataset.n);
+    if (n < 1 || n > N) continue;
+    raster(pdf, n, zoom)
+      .then((c) => {
+        if (!page.isConnected || z !== zoom) return;
+        const old = page.querySelector("canvas");
+        old ? old.replaceWith(c) : page.append(c);
+      })
+      .catch(() => {});
+  }
+}
+desk.addEventListener(
+  "wheel",
+  (e) => {
+    if (!pdf) return;
+    if (e.ctrlKey) {
+      /* trackpad pinch, or Ctrl + scroll */
+      e.preventDefault();
+      const d = Math.max(-50, Math.min(50, e.deltaY));
+      zoomTo(z * Math.exp(-d / 100), e.clientX, e.clientY);
+    } else if (z > 1) {
+      e.preventDefault();
+      pan(-e.deltaX, -e.deltaY);
+    }
+  },
+  { passive: false },
+);
+$("zoomin").onclick = () => zoomTo(z * 1.5);
+$("zoomout").onclick = () => zoomTo(z / 1.5);
+
+/* ---------- input ---------- */
+const point = (e) => {
+  const r = book.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+};
+const touches = new Map();
+let tap = null;
+const spread = () => {
+  const [a, b] = [...touches.values()];
+  return {
+    d: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+    x: (a.x + b.x) / 2,
+    y: (a.y + b.y) / 2,
+  };
+};
+book.onpointerdown = (e) => {
+  /* in text mode the pointer selects text, so it must not turn pages */
+  if (textMode || e.button || turn?.settling) return;
+  if (e.isPrimary) touches.clear();
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  book.setPointerCapture(e.pointerId);
+  if (touches.size > 1) {
+    /* second finger: drop any half-made turn and pinch instead */
+    drag = null;
+    clearTimeout(tap?.timer);
+    tap = null;
+    if (turn) {
+      turn = null;
+      draw();
+    }
+    return;
+  }
+  if (turn) return;
+  drag = {
+    ...point(e),
+    id: e.pointerId,
+    moved: false,
+    cx: e.clientX,
+    cy: e.clientY,
+  };
+};
+book.onpointermove = (e) => {
+  const old = touches.get(e.pointerId);
+  if (!old) return;
+  const before = touches.size === 2 && spread();
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (before) {
+    const after = spread();
+    zoomTo((z * after.d) / before.d, after.x, after.y);
+    if (z > 1) pan(after.x - before.x, after.y - before.y);
+    return;
+  }
+  if (!drag || e.pointerId !== drag.id) return;
+  if (z > 1) {
+    if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) > 6)
+      drag.moved = true;
+    pan(e.clientX - old.x, e.clientY - old.y);
+    return;
+  }
+  const p = point(e),
+    dx = p.x - drag.x;
+  if (!drag.moved) {
+    if (Math.abs(dx) < 6) return;
+    if (!begin(dx < 0 ? 1 : -1, drag.y)) {
+      drag = null;
+      return;
+    }
+    drag.moved = true;
+  }
+  const reverse = !double && turn.dir < 0;
+  const x = reverse ? -W + 2 * dx : W + 2 * dx * turn.dir;
+  const now = performance.now();
+  const P = limit({
+    x: Math.max(-W, Math.min(W, x)),
+    y: turn.g + p.y - drag.y,
+  });
+  drag.vx =
+    (P.x - turn.P.x) / Math.max(0.008, (now - (drag.t || now - 16)) / 1000);
+  drag.t = now;
+  turn.P = P;
+  paint();
+};
+book.onpointerup = book.onpointercancel = (e) => {
+  touches.delete(e.pointerId);
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  if (!d.moved) {
+    if (e.type === "pointerup") tapped(d);
+    return;
+  }
+  if (z > 1) return;
+  const sin = Math.sin(Math.acos(Math.max(-1, Math.min(1, turn.P.x / W))));
+  const stale = performance.now() - d.t > 90 || Math.abs(d.vx) < 250;
+  release(
+    stale ? 0 : Math.max(-12, Math.min(12, -d.vx / (W * Math.max(0.3, sin)))),
+  );
+};
+/* one tap turns the page, two quick taps zoom */
+function tapped(d) {
+  const twice = tap && Math.hypot(d.cx - tap.x, d.cy - tap.y) < 30;
+  clearTimeout(tap?.timer);
+  tap = null;
+  if (twice) return zoomTo(z > 1 ? 1 : 2.5, d.cx, d.cy);
+  const dir = d.x < book.clientWidth * (double ? 0.5 : 0.3) ? -1 : 1;
+  const doc = pdf;
+  tap = {
+    x: d.cx,
+    y: d.cy,
+    timer: setTimeout(() => {
+      tap = null;
+      if (pdf === doc && z === 1) flip(dir, d.y);
+    }, 250),
+  };
+}
+function goTo(value) {
+  const n = Math.max(1, Math.min(N, Math.round(value) || current()));
+  turn = null;
+  drag = null;
+  s = double ? Math.floor(n / 2) : n;
+  draw();
+  $("page").value = n;
+}
+$("page").onchange = (e) => goTo(Number(e.target.value));
+$("page").onfocus = (e) => e.target.select();
+$("next").onclick = () => flip(1);
+$("prev").onclick = () => flip(-1);
+const help = $("keys");
+$("helpbtn").onclick = () => help.showModal();
+addEventListener("keydown", (e) => {
+  /* leave browser shortcuts such as Alt+Left and Ctrl +/- alone */
+  if (e.ctrlKey || e.metaKey || e.altKey || $("confirm").open) return;
+  if (help.open) {
+    if (e.key === "?") help.close();
+    return;
+  }
+  if (e.target.id === "page") {
+    if (e.key === "Enter" || e.key === "Escape") e.target.blur();
+    return;
+  }
+  const key = e.key.toLowerCase();
+  if (pdf) {
+    const space = key === " " && e.target.tagName !== "BUTTON";
+    const step = {
+      arrowleft: [80, 0],
+      arrowright: [-80, 0],
+      arrowup: [0, 80],
+      arrowdown: [0, -80],
+    }[key];
+    if (z > 1 && step) pan(...step);
+    else if (
+      key === "arrowright" ||
+      key === "pagedown" ||
+      (space && !e.shiftKey)
+    )
+      flip(1);
+    else if (key === "arrowleft" || key === "pageup" || space) flip(-1);
+    else if (key === "home") goTo(1);
+    else if (key === "end") goTo(N);
+    else if (key === "+" || key === "=") zoomTo(z * 1.5);
+    else if (key === "-") zoomTo(z / 1.5);
+    else if (key === "0") zoomTo(1);
+    else if (key === "g") $("page").focus();
+    else if (e.repeat) return;
+    else if (key === "f" && document.fullscreenEnabled) $("full").click();
+    else if (key === "m") $("mute").click();
+    else if (key === "t") $("textmode").click();
+    else if (key !== "o" && key !== "?") return;
+    e.preventDefault();
+  }
+  if (e.repeat) return;
+  if (key === "o") $("file").click();
+  if (key === "?") help.showModal();
+});
+$("file").onchange = (e) => {
+  addFiles([...e.target.files]);
+  e.target.value = "";
+};
+const hasFile = (e) => e.dataTransfer.types.includes("Files");
+addEventListener("dragover", (e) => {
+  if (!hasFile(e)) return;
+  e.preventDefault();
+  document.body.classList.add("over");
+});
+addEventListener("dragleave", (e) => {
+  if (!e.relatedTarget) document.body.classList.remove("over");
+});
+addEventListener("drop", (e) => {
+  if (!hasFile(e)) return;
+  e.preventDefault();
+  document.body.classList.remove("over");
+  addFiles([...e.dataTransfer.files]);
+});
+$("full").hidden = !document.fullscreenEnabled;
+$("full").onclick = () =>
+  document.fullscreenElement
+    ? document.exitFullscreen()
+    : document.documentElement.requestFullscreen();
+let timer;
+addEventListener("resize", () => {
+  clearTimeout(timer);
+  timer = setTimeout(layout, 150);
+});
+
+/* redraw when the window moves to a screen with a different density */
+(function watchDensity() {
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener(
+    "change",
+    () => {
+      layout();
+      watchDensity();
+    },
+    { once: true },
+  );
+})();
+
+/* ---------- text and links ---------- */
+let textMode = false,
+  noteTimer;
+function flashNote(text) {
+  clearTimeout(noteTimer);
+  $("note").textContent = text;
+  noteTimer = setTimeout(() => ($("note").textContent = ""), 3000);
+}
+function showText() {
+  const jobs = [...book.querySelectorAll(".page")]
+    .filter((p) => p.dataset.n >= 1 && p.dataset.n <= N)
+    .map((p) => addLayer(p, Number(p.dataset.n)).catch(() => null));
+  Promise.all(jobs).then((found) => {
+    if (textMode && found.length && found.every((f) => f === false))
+      flashNote("No selectable text here. This page may be a scanned image.");
+  });
+}
+async function addLayer(holder, n) {
+  const doc = pdf,
+    page = await doc.getPage(n),
+    base = page.getViewport({ scale: 1 }),
+    scale = Math.min(W / base.width, H / base.height),
+    viewport = page.getViewport({ scale });
+  const [content, notes] = await Promise.all([
+    page.getTextContent(),
+    page.getAnnotations(),
+  ]);
+  if (!textMode || !holder.isConnected || holder.querySelector(".layer"))
+    return null;
+  const layer = el("layer", holder);
+  layer.style.width = viewport.width + "px";
+  layer.style.height = viewport.height + "px";
+  layer.style.setProperty("--scale-factor", scale);
+  const text = el("textLayer", layer);
+  await pdfjsLib.renderTextLayer({
+    textContentSource: content,
+    container: text,
+    viewport,
+  }).promise;
+  let links = 0;
+  for (const note of notes) {
+    if (note.subtype !== "Link" || !(note.url || note.dest)) continue;
+    const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(note.rect);
+    const a = document.createElement("a");
+    a.style.cssText = `left:${Math.min(x1, x2)}px;top:${Math.min(y1, y2)}px;width:${Math.abs(x2 - x1)}px;height:${Math.abs(y2 - y1)}px`;
+    if (note.url) {
+      a.href = a.title = note.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    } else {
+      a.href = "#";
+      a.title = "Go to linked page";
+      a.onclick = async (e) => {
+        e.preventDefault();
+        try {
+          const dest =
+            typeof note.dest === "string"
+              ? await doc.getDestination(note.dest)
+              : note.dest;
+          const target =
+            typeof dest[0] === "number"
+              ? dest[0]
+              : await doc.getPageIndex(dest[0]);
+          if (pdf === doc) goTo(target + 1);
+        } catch {
+          flashNote("That link could not be opened.");
+        }
+      };
+    }
+    layer.append(a);
+    links++;
+  }
+  return links > 0 || content.items.some((i) => i.str?.trim());
+}
+function setTextMode(on) {
+  textMode = on;
+  $("textmode").ariaPressed = String(on);
+  book.classList.toggle("reading-text", on);
+  clearTimeout(noteTimer);
+  $("note").textContent = "";
+  if (on) {
+    clearTimeout(tap?.timer);
+    tap = null;
+    if (!turn) showText();
+  } else {
+    getSelection().removeAllRanges();
+    $("selmenu").hidden = true;
+    for (const l of book.querySelectorAll(".layer")) l.remove();
+  }
+}
+$("textmode").onclick = () => setTextMode(!textMode);
+
+async function copy(text, button) {
+  const label = button.textContent;
+  if (button.disabled) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "Copied";
+    button.disabled = true;
+    setTimeout(() => {
+      button.textContent = label;
+      button.disabled = false;
+    }, 1200);
+  } catch {
+    flashNote("Could not copy. Try Ctrl + C.");
+  }
+}
+/* the small menu that follows a selection */
+function placeMenu() {
+  const menu = $("selmenu"),
+    sel = getSelection();
+  menu.hidden = !textMode || sel.isCollapsed || !book.contains(sel.anchorNode);
+  if (menu.hidden) return;
+  const r = sel.getRangeAt(0).getBoundingClientRect(),
+    w = menu.offsetWidth,
+    h = menu.offsetHeight,
+    /* touch screens show their own menu above, so ours goes below */
+    below = matchMedia("(pointer: coarse)").matches || r.top < h + 16;
+  const x = r.left + r.width / 2 - w / 2,
+    y = below
+      ? r.bottom + (matchMedia("(pointer: coarse)").matches ? 28 : 8)
+      : r.top - h - 8;
+  menu.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + "px";
+  menu.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + "px";
+}
+document.addEventListener("selectionchange", placeMenu);
+addEventListener("resize", placeMenu);
+desk.addEventListener("wheel", () => requestAnimationFrame(placeMenu));
+/* pressing a menu button must not clear the selection */
+$("selmenu").onpointerdown = (e) => e.preventDefault();
+$("selcopy").onclick = (e) => copy(getSelection().toString(), e.currentTarget);
+$("selsearch").onclick = () =>
+  open(
+    "https://www.google.com/search?q=" +
+      encodeURIComponent(getSelection().toString().trim().slice(0, 300)),
+    "_blank",
+    "noopener",
+  );
+
+/* ---------- sound ---------- */
+function swish(rigid) {
+  if (muted) return;
+  audio ??= new AudioContext();
+  audio.resume();
+  const len = rigid ? 0.35 : 0.45,
+    buf = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate);
+  const data = buf.getChannelData(0);
+  let n = 0;
+  for (let i = 0; i < data.length; i++) {
+    n = 0.7 * n + 0.3 * (Math.random() * 2 - 1);
+    data[i] = n * Math.sin((Math.PI * i) / data.length) ** 2 * 2;
+  }
+  const src = audio.createBufferSource(),
+    low = audio.createBiquadFilter(),
+    gain = audio.createGain();
+  src.buffer = buf;
+  src.playbackRate.value = 0.95 + Math.random() * 0.1;
+  low.frequency.value = rigid ? 600 : 1800;
+  gain.gain.value = rigid ? 0.2 : 0.14;
+  src.connect(low).connect(gain).connect(audio.destination);
+  src.start();
+}
+$("mute").onclick = (e) => {
+  muted = !muted;
+  const b = e.currentTarget;
+  b.classList.toggle("off", muted);
+  b.ariaLabel = b.title = muted ? "Turn sound on (M)" : "Turn sound off (M)";
+};
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") document.body.classList.add("using-keyboard");
+});
+
+document.addEventListener("pointerdown", () => {
+  document.body.classList.remove("using-keyboard");
+});
