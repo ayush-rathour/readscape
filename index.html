@@ -7,12 +7,18 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <title>Readscape | Step inside your reading space.</title>
-    <meta name="description" content="Read any PDF like a real book. Turn pages, save bookmarks and keep your shelf on your own device." />
+    <meta
+      name="description"
+      content="Read any PDF like a real book. Turn pages, save bookmarks and keep your shelf on your own device."
+    />
     <meta name="author" content="AR.dev" />
     <meta name="theme-color" content="#12141a" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Readscape" />
-    <meta property="og:description" content="Read any PDF like a real book, right on your device." />
+    <meta
+      property="og:description"
+      content="Read any PDF like a real book, right on your device."
+    />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icon-192.png" />
     <link rel="manifest" href="manifest.webmanifest" />
@@ -27,42 +33,36 @@
     <header id="brand">
       <p class="wordmark">Readscape</p>
       <p class="credit">
-        Developed by
+        by
         <a href="https://ayushrathour.site" target="_blank" rel="noopener"
-          >AR.dev</a
+          >Ayush Rathour</a
         >
       </p>
     </header>
     <span id="note" role="status"></span>
     <main id="desk">
       <label id="drop" title="Choose a PDF (O)" hidden>
-        <span class="leaf-l">
-          <span class="hello">Read your PDF like a real book</span>
-          <span class="steps">
-            <span
-              ><b>1</b
-              ><span>Add a PDF. Its first page becomes the cover.</span></span
-            >
-            <span
-              ><b>2</b
-              ><span
-                >Drag a corner, tap a page or use arrow keys to turn.</span
-              ></span
-            >
-            <span
-              ><b>3</b
-              ><span>Come back any time. Your page is saved.</span></span
-            >
+        <span class="stage" aria-hidden="true">
+          <span class="tome">
+            <span class="tome-cover">
+              <svg viewBox="0 0 24 24">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <path d="m17 8-5-5-5 5M12 3v12" />
+              </svg>
+              <span>Your PDF</span>
+            </span>
           </span>
         </span>
-        <span class="leaf-r">
-          <span class="disc"
-            ><svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <path d="m17 8-5-5-5 5M12 3v12" /></svg
-          ></span>
-          <span class="btn primary" aria-hidden="true">Choose a PDF</span>
-          <span id="msg" role="status"></span>
+        <span class="hello">Read your PDF like a real book</span>
+        <span class="lede"
+          >Drop a file anywhere, or choose one. It stays on your device.</span
+        >
+        <span class="btn primary" aria-hidden="true">Choose a PDF</span>
+        <span id="msg" role="status"></span>
+        <span class="steps">
+          <span><span>Its first page becomes the book's cover.</span></span>
+          <span><span>Drag a corner, tap a page or use arrow keys.</span></span>
+          <span><span>Come back any time. Your page is saved.</span></span>
         </span>
         <input
           id="file"
@@ -168,9 +168,6 @@
           <path d="m9 18 6-6-6-6" />
         </svg>
       </button>
-      <button id="mark" class="btn round" aria-label="Bookmark this page" aria-pressed="false" title="Bookmark this page (B)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" /></svg>
-      </button>
       <button
         id="zoomout"
         class="btn round zoom"
@@ -219,23 +216,14 @@
         </svg>
       </button>
       <button
-        id="mute"
+        id="mark"
         class="btn round"
-        aria-label="Turn sound off"
-        title="Turn sound off (M)"
+        aria-label="Bookmark this page"
+        aria-pressed="false"
+        title="Bookmark this page (B)"
       >
-        <svg class="on" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"
-          />
-          <path d="M16 9a5 5 0 0 1 0 6" />
-          <path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></svg
-        ><svg class="muted" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"
-          />
-          <line x1="22" x2="16" y1="9" y2="15" />
-          <line x1="16" x2="22" y1="9" y2="15" />
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 3h12v18l-6-4-6 4z" />
         </svg>
       </button>
     </footer>
@@ -244,20 +232,31 @@
       <button id="selsearch" class="btn">Search web</button>
     </div>
     <button
-      id="helpbtn"
+      id="setbtn"
       class="btn round"
-      aria-label="Keyboard shortcuts"
-      title="Keyboard shortcuts (?)"
+      aria-label="Settings"
+      title="Settings (S)"
     >
-      ?
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4" />
+      </svg>
     </button>
     <button id="marksbtn" class="btn" title="All bookmarks (L)" hidden>
       Bookmarks <span id="markcount"></span>
     </button>
     <dialog id="marks" aria-labelledby="markshead">
       <header>
-        <h2 id="markshead">Bookmarks</h2>
-        <form method="dialog"><button class="btn round" aria-label="Close">✕</button></form>
+        <div>
+          <h2 id="markshead">Bookmarks</h2>
+          <p id="marksub"></p>
+        </div>
+        <form method="dialog">
+          <button class="btn round" aria-label="Close">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </form>
       </header>
       <ul id="marklist"></ul>
     </dialog>
@@ -273,101 +272,150 @@
         <button class="btn danger" value="remove">Remove book</button>
       </form>
     </dialog>
-    <dialog id="keys" aria-labelledby="keyshead">
-      <header>
-        <h2 id="keyshead">Keyboard shortcuts</h2>
-        <form method="dialog">
-          <button class="btn round" aria-label="Close" title="Close">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </form>
-      </header>
-      <div class="groups">
-        <section>
-          <h3>Reading</h3>
-          <dl>
-            <div>
-              <dt>Turn page</dt>
-              <dd><kbd>←</kbd><kbd>→</kbd></dd>
-            </div>
-            <div>
-              <dt>Next page</dt>
-              <dd><kbd>Space</kbd></dd>
-            </div>
-            <div>
-              <dt>Previous page</dt>
-              <dd><kbd>Shift</kbd><kbd>Space</kbd></dd>
-            </div>
-            <div>
-              <dt>First / last page</dt>
-              <dd><kbd>Home</kbd><kbd>End</kbd></dd>
-            </div>
-            <div>
-              <dt>Go to page</dt>
-              <dd><kbd>G</kbd></dd>
-            </div>
-            <div>
-              <dt>Zoom / reset</dt>
-              <dd><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd></dd>
-            </div>
-            <div>
-              <dt>Bookmark page</dt>
-              <dd><kbd>B</kbd></dd>
-            </div>
-            <div>
-              <dt>All bookmarks</dt>
-              <dd><kbd>L</kbd></dd>
-            </div>
-            <div>
-              <dt>Select text</dt>
-              <dd><kbd>T</kbd></dd>
-            </div>
-            <div>
-              <dt>Step back</dt>
-              <dd><kbd>Esc</kbd></dd>
-            </div>
-          </dl>
-        </section>
-        <section>
-          <h3>Shelf</h3>
-          <dl>
-            <div>
-              <dt>Choose book</dt>
-              <dd><kbd>←</kbd><kbd>→</kbd></dd>
-            </div>
-            <div>
-              <dt>First / last</dt>
-              <dd><kbd>Home</kbd><kbd>End</kbd></dd>
-            </div>
-            <div>
-              <dt>Open</dt>
-              <dd><kbd>Enter</kbd></dd>
-            </div>
-            <div>
-              <dt>Remove</dt>
-              <dd><kbd>Delete</kbd></dd>
-            </div>
-            <div>
-              <dt>Add PDFs</dt>
-              <dd><kbd>O</kbd></dd>
-            </div>
-          </dl>
-        </section>
-        <section>
-          <h3>Anywhere</h3>
-          <dl>
-            <div>
-              <dt>Full screen</dt>
-              <dd><kbd>F</kbd></dd>
-            </div>
-            <div>
-              <dt>Sound</dt>
-              <dd><kbd>M</kbd></dd>
-            </div>
-          </dl>
-        </section>
+    <dialog id="keys" aria-label="Settings">
+      <div class="item reading">
+        <button class="btn" data-sub="sub-theme" aria-expanded="false">
+          Page theme
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m9 18 6-6-6-6" />
+          </svg>
+        </button>
+        <div class="sub" id="sub-theme" hidden>
+          <label
+            ><input type="radio" name="theme" value="original" />Original</label
+          >
+          <label><input type="radio" name="theme" value="sepia" />Sepia</label>
+          <label><input type="radio" name="theme" value="dark" />Dark</label>
+        </div>
+      </div>
+      <div class="item reading">
+        <button class="btn" data-sub="sub-dim" aria-expanded="false">
+          Brightness
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m9 18 6-6-6-6" />
+          </svg>
+        </button>
+        <div class="sub" id="sub-dim" hidden>
+          <label
+            >Brightness <output id="dimout"></output>
+            <input id="dim" type="range" min="40" max="100" step="5" />
+          </label>
+        </div>
+      </div>
+      <div class="item">
+        <button class="btn" data-sub="sub-sound" aria-expanded="false">
+          Sound
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m9 18 6-6-6-6" />
+          </svg>
+        </button>
+        <div class="sub" id="sub-sound" hidden>
+          <label><input type="radio" name="sound" value="on" />On</label>
+          <label><input type="radio" name="sound" value="off" />Muted</label>
+        </div>
+      </div>
+      <div class="item">
+        <button class="btn" data-sub="sub-hints" aria-expanded="false">
+          Hints
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m9 18 6-6-6-6" />
+          </svg>
+        </button>
+        <div class="sub" id="sub-hints" hidden>
+          <div class="groups">
+            <section class="reading">
+              <h3>Reading</h3>
+              <dl>
+                <div>
+                  <dt>Turn page</dt>
+                  <dd><kbd>←</kbd><kbd>→</kbd></dd>
+                </div>
+                <div>
+                  <dt>Next page</dt>
+                  <dd><kbd>Space</kbd></dd>
+                </div>
+                <div>
+                  <dt>Previous page</dt>
+                  <dd><kbd>Shift</kbd><kbd>Space</kbd></dd>
+                </div>
+                <div>
+                  <dt>First / last page</dt>
+                  <dd><kbd>Home</kbd><kbd>End</kbd></dd>
+                </div>
+                <div>
+                  <dt>Go to page</dt>
+                  <dd><kbd>G</kbd></dd>
+                </div>
+                <div>
+                  <dt>Zoom / reset</dt>
+                  <dd><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd></dd>
+                </div>
+                <div>
+                  <dt>Bookmark page</dt>
+                  <dd><kbd>B</kbd></dd>
+                </div>
+                <div>
+                  <dt>All bookmarks</dt>
+                  <dd><kbd>L</kbd></dd>
+                </div>
+                <div>
+                  <dt>Select text</dt>
+                  <dd><kbd>T</kbd></dd>
+                </div>
+                <div>
+                  <dt>Step back</dt>
+                  <dd><kbd>Esc</kbd></dd>
+                </div>
+              </dl>
+            </section>
+            <section class="shelf">
+              <h3>Shelf</h3>
+              <dl>
+                <div>
+                  <dt>Choose book</dt>
+                  <dd><kbd>←</kbd><kbd>→</kbd></dd>
+                </div>
+                <div>
+                  <dt>First / last</dt>
+                  <dd><kbd>Home</kbd><kbd>End</kbd></dd>
+                </div>
+                <div>
+                  <dt>Open</dt>
+                  <dd><kbd>Enter</kbd></dd>
+                </div>
+                <div>
+                  <dt>Remove</dt>
+                  <dd><kbd>Delete</kbd></dd>
+                </div>
+                <div>
+                  <dt>Add PDFs</dt>
+                  <dd><kbd>O</kbd></dd>
+                </div>
+              </dl>
+            </section>
+            <section>
+              <h3>Anywhere</h3>
+              <dl>
+                <div>
+                  <dt>Full screen</dt>
+                  <dd><kbd>F</kbd></dd>
+                </div>
+                <div>
+                  <dt>Sound on / off</dt>
+                  <dd><kbd>M</kbd></dd>
+                </div>
+                <div>
+                  <dt>Settings</dt>
+                  <dd><kbd>S</kbd></dd>
+                </div>
+                <div>
+                  <dt>Hints</dt>
+                  <dd><kbd>?</kbd></dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+        </div>
       </div>
     </dialog>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>

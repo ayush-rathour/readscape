@@ -164,38 +164,56 @@ function outlines() {
 /* a closed front or back cover sits in the middle */
 const centre = (i) =>
   !double ? 0 : i === 0 ? -W / 2 : 2 * i === N ? W / 2 : 0;
+/* which page numbers lie flat on the left and right right now */
+function flatPages() {
+  let left = s ? 2 * s : -1,
+    right = double ? 2 * s + 1 : s;
+  /* during a turn, the page being uncovered is already underneath */
+  if (turn) {
+    const forward = turn.dir > 0;
+    if (!double) right = forward ? s + 1 : s;
+    else if (forward) right = 2 * s + 3;
+    else left = s > 1 ? 2 * s - 2 : -1;
+  }
+  return { left, right };
+}
+
+/* rebuild the book on screen */
 function draw() {
   resetZoom(); // cssText below also clears the zoom styles
   book.replaceChildren();
   book.style.cssText = `width:${double ? 2 * W : W}px;height:${H}px;--w:${W}px;--h:${H}px;${outlines()}`;
   book.classList.toggle("solo", N === 1);
   $("bar").classList.toggle("solo", N === 1);
-  const R = double ? W : 0;
-  let l = double ? (s ? 2 * s : -1) : -1,
-    r = double ? 2 * s + 1 : s;
-  if (turn) {
-    const { dir } = turn;
-    if (!double) r = dir > 0 ? s + 1 : s;
-    else if (dir > 0) r = 2 * s + 3;
-    else l = s > 1 ? 2 * s - 2 : -1;
-  }
+
+  const rightX = double ? W : 0;
+  const { left, right } = flatPages();
   edges();
-  if (double) slot(0, l);
-  slot(R, r);
-  if (turn) build(R);
-  else {
-    book.style.transform = `translateX(${centre(s)}px)`;
-    if (textMode) showText();
-    $("page").value = current();
-    $("page").max = N;
-    $("total").textContent = N;
-    savePage(current());
-    showMark();
-    for (const k of cache.keys())
-      if (Math.abs(k - current()) > 5) cache.delete(k);
-    for (let n = current() - 2; n <= current() + 4; n++)
-      if (n > 0 && n <= N) render(n).catch(() => {});
-  }
+  if (double) slot(0, left);
+  slot(rightX, right);
+
+  if (turn) build(rightX);
+  else settle();
+}
+
+/* everything to update once the pages are at rest */
+function settle() {
+  book.style.transform = `translateX(${centre(s)}px)`;
+  if (textMode) showText();
+  $("page").value = current();
+  $("page").max = N;
+  $("total").textContent = N;
+  savePage(current());
+  showMark();
+  preload();
+}
+
+/* keep nearby pages ready and forget far away ones */
+function preload() {
+  const now = current();
+  for (const n of cache.keys()) if (Math.abs(n - now) > 5) cache.delete(n);
+  for (let n = now - 2; n <= now + 4; n++)
+    if (n > 0 && n <= N) render(n).catch(() => {});
 }
 
 /* thickness of the read and unread page stacks */
@@ -286,27 +304,40 @@ const clip = (pts, flip) =>
     ? `polygon(${pts.map((p) => `${flip ? W - p.x : p.x}px ${p.y}px`).join()})`
     : "polygon(0 0,0 0,0 0)";
 
+/* draw one frame of the turning sheet */
 function paint() {
-  const { P, g, parts, rigid, dir } = turn,
+  /* phi: how far the sheet has turned, from 0 to PI */
+  const phi = Math.acos(Math.max(-1, Math.min(1, turn.P.x / W)));
+  if (double) slideBook(phi);
+  if (turn.rigid) paintCover(phi);
+  else paintPaper();
+}
+
+/* glide the book between the centred cover and the open spread */
+function slideBook(phi) {
+  const from = centre(s),
+    to = centre(s + turn.dir);
+  book.style.transform = `translateX(${from + ((to - from) * phi) / Math.PI}px)`;
+}
+
+/* hard covers swing flat, like a door */
+function paintCover(phi) {
+  const { f, b, under, over, mirror } = turn.parts;
+  const m = mirror ? -1 : 1,
+    frontShowing = phi < Math.PI / 2;
+  under.hidden = over.hidden = true;
+  f.hidden = !frontShowing;
+  b.hidden = frontShowing;
+  f.style.transformOrigin = mirror ? "100% 0" : "0 0";
+  b.style.transformOrigin = mirror ? "0 0" : "100% 0";
+  f.style.transform = `rotateY(${-m * phi}rad)`;
+  b.style.transform = `translateX(${-m * W}px) rotateY(${m * (Math.PI - phi)}rad)`;
+}
+
+/* soft pages fold: clip the front, mirror the back, add shadows */
+function paintPaper() {
+  const { P, g, parts } = turn,
     { f, b, under, over, us, os, mirror } = parts;
-  const phi = Math.acos(Math.max(-1, Math.min(1, P.x / W)));
-  if (double) {
-    const from = centre(s),
-      x = from + ((centre(s + dir) - from) * phi) / Math.PI;
-    book.style.transform = `translateX(${x}px)`;
-  }
-  if (rigid) {
-    const m = mirror ? -1 : 1,
-      flat = phi < Math.PI / 2;
-    under.hidden = over.hidden = true;
-    f.hidden = !flat;
-    b.hidden = flat;
-    f.style.transformOrigin = mirror ? "100% 0" : "0 0";
-    b.style.transformOrigin = mirror ? "0 0" : "100% 0";
-    f.style.transform = `rotateY(${-m * phi}rad)`;
-    b.style.transform = `translateX(${-m * W}px) rotateY(${m * (Math.PI - phi)}rad)`;
-    return;
-  }
   const dx = W - P.x,
     dy = g - P.y,
     dist = Math.hypot(dx, dy);
@@ -632,54 +663,143 @@ $("page").onfocus = (e) => e.target.select();
 $("next").onclick = () => flip(1);
 $("prev").onclick = () => flip(-1);
 const help = $("keys");
-$("helpbtn").onclick = () => help.showModal();
-addEventListener("keydown", (e) => {
-  /* leave browser shortcuts such as Alt+Left and Ctrl +/- alone */
-  if (e.ctrlKey || e.metaKey || e.altKey || $("confirm").open || $("marks").open)
-    return;
-  if (help.open) {
-    if (e.key === "?") help.close();
-    return;
+function openSub(id) {
+  for (const b of help.querySelectorAll("[data-sub]")) {
+    b.setAttribute("aria-expanded", b.dataset.sub === id);
+    $(b.dataset.sub).hidden = b.dataset.sub !== id;
   }
-  if (e.target.id === "page") {
-    if (e.key === "Enter" || e.key === "Escape") e.target.blur();
-    return;
-  }
-  const key = e.key.toLowerCase();
-  if (pdf) {
-    const space = key === " " && e.target.tagName !== "BUTTON";
-    const step = {
-      arrowleft: [80, 0],
-      arrowright: [-80, 0],
-      arrowup: [0, 80],
-      arrowdown: [0, -80],
-    }[key];
-    if (z > 1 && step) pan(...step);
-    else if (
-      key === "arrowright" ||
-      key === "pagedown" ||
-      (space && !e.shiftKey)
-    )
-      flip(1);
-    else if (key === "arrowleft" || key === "pageup" || space) flip(-1);
-    else if (key === "home") goTo(1);
-    else if (key === "end") goTo(N);
-    else if (key === "+" || key === "=") zoomTo(z * 1.5);
-    else if (key === "-") zoomTo(z / 1.5);
-    else if (key === "0") zoomTo(1);
-    else if (key === "g") $("page").focus();
-    else if (e.repeat) return;
-    else if (key === "f" && document.fullscreenEnabled) $("full").click();
-    else if (key === "m") $("mute").click();
-    else if (key === "t") $("textmode").click();
-    else if (key === "b") $("mark").click();
-    else if (key !== "o" && key !== "?") return;
+}
+function showSettings(sub) {
+  /* show only what applies here: reading or shelf */
+  for (const el of help.querySelectorAll(".reading")) el.hidden = !pdf;
+  for (const el of help.querySelectorAll(".shelf")) el.hidden = !!pdf;
+  openSub(sub);
+  if (!help.open) help.show(); /* floating: no backdrop */
+}
+$("setbtn").onclick = () => (help.open ? help.close() : showSettings());
+for (const b of help.querySelectorAll("[data-sub]")) {
+  b.onclick = () => openSub(b.dataset.sub);
+  b.onpointerenter = (e) => e.pointerType === "mouse" && openSub(b.dataset.sub);
+}
+/* a press anywhere else closes the menu, without turning a page */
+addEventListener(
+  "pointerdown",
+  (e) => {
+    if (!help.open || help.contains(e.target) || $("setbtn").contains(e.target))
+      return;
+    help.close();
+    if ($("book").contains(e.target)) e.stopPropagation();
+  },
+  true,
+);
+
+/* page theme and brightness, remembered on this device */
+const look = { theme: "original", dim: 100, sound: "on" };
+try {
+  Object.assign(look, JSON.parse(localStorage.getItem("readscape-look")));
+} catch {}
+function applyLook() {
+  document.body.dataset.theme = look.theme;
+  document.body.style.setProperty("--dim", look.dim / 100);
+  $("dim").value = look.dim;
+  /* filled part of the slider, which runs from 40 to 100 */
+  $("dim").style.setProperty("--fill", ((look.dim - 40) / 60) * 100 + "%");
+  $("dimout").textContent = look.dim + "%";
+  for (const value of [look.theme, look.sound])
+    help.querySelector(`[value="${value}"]`).checked = true;
+  muted = look.sound === "off";
+}
+function saveLook() {
+  applyLook();
+  try {
+    localStorage.setItem("readscape-look", JSON.stringify(look));
+  } catch {}
+}
+help.oninput = (e) => {
+  look[e.target.name || "dim"] = e.target.value;
+  saveLook();
+};
+applyLook();
+/* ---------- keyboard ---------- */
+/* to add a shortcut, put it in the function for where it should work */
+
+/* how far each arrow key moves a zoomed page */
+const ARROW_PAN = {
+  arrowleft: [80, 0],
+  arrowright: [-80, 0],
+  arrowup: [0, 80],
+  arrowdown: [0, -80],
+};
+
+/* shortcuts that work on the shelf and while reading */
+const ANYWHERE_KEYS = {
+  s: () => showSettings(),
+  m: () => toggleSound(),
+  f: () => document.fullscreenEnabled && $("full").click(),
+};
+
+/* while the settings menu is open */
+function menuKey(e, key) {
+  if (key === "escape") {
+    /* close only the menu, not the book behind it */
     e.preventDefault();
+    e.stopImmediatePropagation();
   }
   if (e.repeat) return;
+  if (key === "s" || key === "?" || key === "escape") help.close();
+  if (key === "m") toggleSound();
+}
+
+/* while a book is open */
+function readingKey(e, key) {
+  const space = key === " " && e.target.tagName !== "BUTTON";
+  const forward =
+    key === "arrowright" || key === "pagedown" || (space && !e.shiftKey);
+
+  /* these repeat while the key is held */
+  if (z > 1 && ARROW_PAN[key]) pan(...ARROW_PAN[key]);
+  else if (forward) flip(1);
+  else if (key === "arrowleft" || key === "pageup" || space) flip(-1);
+  else if (key === "home") goTo(1);
+  else if (key === "end") goTo(N);
+  else if (key === "+" || key === "=") zoomTo(z * 1.5);
+  else if (key === "-") zoomTo(z / 1.5);
+  else if (key === "0") zoomTo(1);
+  else if (key === "g") $("page").focus();
+  /* these act once per press */ else if (e.repeat) return;
+  else if (key === "t") $("textmode").click();
+  else if (key === "b") $("mark").click();
+  else if (key !== "o" && key !== "?") return;
+  e.preventDefault();
+}
+
+addEventListener("keydown", (e) => {
+  /* leave browser shortcuts such as Alt+Left and Ctrl +/- alone */
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  /* dialogs handle their own keys */
+  if ($("confirm").open || $("marks").open) return;
+
+  const key = e.key.toLowerCase();
+  if (help.open) return menuKey(e, key);
+
+  /* typing a page number */
+  if (e.target.id === "page") {
+    if (key === "enter" || key === "escape") e.target.blur();
+    return;
+  }
+
+  if (Object.hasOwn(ANYWHERE_KEYS, key)) {
+    e.preventDefault();
+    if (!e.repeat) ANYWHERE_KEYS[key]();
+    return;
+  }
+
+  if (pdf) readingKey(e, key);
+  if (e.repeat) return;
   if (key === "o") $("file").click();
-  if (key === "?") help.showModal();
+  if (key === "?") showSettings("sub-hints");
 });
+
 $("file").onchange = (e) => {
   addFiles([...e.target.files]);
   e.target.value = "";
@@ -865,11 +985,18 @@ $("selsearch").onclick = () =>
 
 /* ---------- sound ---------- */
 function swish(rigid) {
-  if (muted) return;
+  rustle(rigid ? 0.35 : 0.45, rigid ? 600 : 1800, rigid ? 0.2 : 0.14);
+}
+/* a short, dull scrape: one book sliding out past its neighbours */
+function slide() {
+  rustle(0.22, 950, 0.18);
+}
+function rustle(len, cutoff, volume) {
+  /* browsers block audio until a click or key press (a wheel doesn't count) */
+  if (muted || navigator.userActivation?.hasBeenActive === false) return;
   audio ??= new AudioContext();
   audio.resume();
-  const len = rigid ? 0.35 : 0.45,
-    buf = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate);
+  const buf = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate);
   const data = buf.getChannelData(0);
   let n = 0;
   for (let i = 0; i < data.length; i++) {
@@ -881,17 +1008,15 @@ function swish(rigid) {
     gain = audio.createGain();
   src.buffer = buf;
   src.playbackRate.value = 0.95 + Math.random() * 0.1;
-  low.frequency.value = rigid ? 600 : 1800;
-  gain.gain.value = rigid ? 0.2 : 0.14;
+  low.frequency.value = cutoff;
+  gain.gain.value = volume;
   src.connect(low).connect(gain).connect(audio.destination);
   src.start();
 }
-$("mute").onclick = (e) => {
-  muted = !muted;
-  const b = e.currentTarget;
-  b.classList.toggle("off", muted);
-  b.ariaLabel = b.title = muted ? "Turn sound on (M)" : "Turn sound off (M)";
-};
+function toggleSound() {
+  look.sound = muted ? "on" : "off";
+  saveLook();
+}
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Tab") document.body.classList.add("using-keyboard");

@@ -1,9 +1,19 @@
 /* change the version when you add or rename files */
 const CACHE = "readscape-v1";
-const LOCAL = ["./", "index.html", "style.css", "script.js", "library.js",
-  "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
+const LOCAL = [
+  "./",
+  "index.html",
+  "style.css",
+  "script.js",
+  "library.js",
+  "manifest.webmanifest",
+  "icon.svg",
+  "icon-192.png",
+  "icon-512.png",
+];
 const CDN = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
-const FONTS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=SUSE:wght@500&display=swap";
+const FONTS =
+  "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=SUSE:wght@500&display=swap";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
@@ -16,10 +26,15 @@ self.addEventListener("install", (e) => {
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys
-        .filter((k) => k.startsWith("readscape-") && k !== CACHE)
-        .map((k) => caches.delete(k))))
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith("readscape-") && k !== CACHE)
+            .map((k) => caches.delete(k)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -39,13 +54,22 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(
       fetch(request)
         .then((r) => keep(request, r))
-        .catch(async () =>
-          (await caches.match(request, { ignoreSearch: true })) || Response.error()),
+        .catch(
+          async () =>
+            (await caches.match(request, { ignoreSearch: true })) ||
+            Response.error(),
+        ),
     );
-  } else if (/(cdnjs\.cloudflare|cdn\.jsdelivr|fonts\.(googleapis|gstatic))/.test(url.host)) {
+  } else if (
+    /(cdnjs\.cloudflare|cdn\.jsdelivr|fonts\.(googleapis|gstatic))/.test(
+      url.host,
+    )
+  ) {
     /* versioned libraries and fonts: cache first */
     e.respondWith(
-      caches.match(request).then((hit) => hit || fetch(request).then((r) => keep(request, r))),
+      caches
+        .match(request)
+        .then((hit) => hit || fetch(request).then((r) => keep(request, r))),
     );
   }
 });

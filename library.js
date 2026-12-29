@@ -21,20 +21,28 @@ function store(mode, action, name = "books") {
     };
   });
 }
+/* "progress" holds page numbers and bookmarks, apart from the big PDFs */
+const readProgress = (key) =>
+  store("readonly", (st) => st.get(key), "progress");
+const writeProgress = (key, value) =>
+  store("readwrite", (st) => st.put(value, key), "progress");
+const deleteProgress = (key) =>
+  store("readwrite", (st) => st.delete(key), "progress");
+
+/* save a whole book; true if it worked */
 const save = (b) =>
   store("readwrite", (st) => st.put(b, b.id)).then(
     () => true,
     () => false,
   );
+
 function savePage(page) {
   const b = books.find((x) => x.id === openId);
-  if (b && b.page !== page) {
-    b.page = page;
-    /* only the page number is written, not the whole PDF */
-    store("readwrite", (st) => st.put(page, b.id), "progress").catch(() => {
-      $("note").textContent = "This browser could not save your page.";
-    });
-  }
+  if (!b || b.page === page) return;
+  b.page = page;
+  writeProgress(b.id, page).catch(() => {
+    $("note").textContent = "This browser could not save your page.";
+  });
 }
 
 /* first page becomes the cover */
@@ -66,31 +74,35 @@ async function makeBook(file) {
   }
 }
 
+/* add one PDF; returns "ok", "unsaved" or "failed" */
+async function addOne(file) {
+  /* already on the shelf: just pick it */
+  const same = books.findIndex(
+    (b) => b.name === file.name && b.file.size === file.size,
+  );
+  if (same >= 0) {
+    active = same;
+    return (await save(books[same])) ? "ok" : "unsaved";
+  }
+  $("note").textContent = `Adding ${file.name}…`;
+  try {
+    const b = await makeBook(file);
+    active = books.push(b) - 1;
+    showShelf();
+    return (await save(b)) ? "ok" : "unsaved";
+  } catch {
+    return "failed";
+  }
+}
+
 async function addFiles(files) {
   if (!files.length) return;
   if (pdf) closeBook();
-  const failed = [],
-    unsaved = [];
-  for (const file of files) {
-    const same = books.findIndex(
-      (b) => b.name === file.name && b.file.size === file.size,
-    );
-    if (same >= 0) {
-      active = same;
-      if (!(await save(books[same]))) unsaved.push(file.name);
-      continue;
-    }
-    $("note").textContent = `Adding ${file.name}…`;
-    try {
-      const b = await makeBook(file);
-      active = books.push(b) - 1;
-      showShelf();
-      if (!(await save(b))) unsaved.push(file.name);
-    } catch {
-      failed.push(file.name);
-    }
-  }
+  const names = { ok: [], unsaved: [], failed: [] };
+  for (const file of files) names[await addOne(file)].push(file.name);
+
   /* one message for both problems, so neither wipes the other */
+  const { failed, unsaved } = names;
   $("note").textContent = [
     failed.length &&
       `Could not add ${failed.join(", ")}. Use unlocked PDF files.`,
@@ -124,6 +136,60 @@ function tint(img) {
   return `rgb(${r * 0.5}, ${g * 0.5}, ${b * 0.5})`;
 }
 
+/* a <span> with a class name and optional children */
+function makePart(cls, ...kids) {
+  const d = document.createElement("span");
+  d.className = cls;
+  d.append(...kids);
+  return d;
+}
+
+/* one 3D book on the shelf */
+function makeCard(b) {
+  const card = document.createElement("button"),
+    img = new Image();
+  card.className = "card";
+  card.dataset.id = b.id;
+  card.ariaLabel = `${title(b)}, ${pagesText(b)}`;
+
+  /* --k is thickness, --bw and --bh are cover size */
+  const [bw, bh] = size(b);
+  card.style.setProperty("--k", thick(b));
+  card.style.setProperty("--bw", bw);
+  card.style.setProperty("--bh", bh);
+
+  img.alt = "";
+  img.draggable = false;
+  img.onload = () => card.style.setProperty("--c", tint(img));
+  img.src = b.cover;
+
+  card.append(
+    makePart("shade"),
+    makePart("rear"),
+    makePart("leaves"),
+    makePart("head", makePart("ribbon")),
+    makePart("spine", makePart("label", title(b))),
+    makePart("front", img),
+  );
+  /* first click pulls the book out, second opens it */
+  card.onclick = () => {
+    if (swiped) return;
+    const i = books.findIndex((x) => x.id === b.id);
+    i === active ? openBook() : select(i);
+  };
+  return card;
+}
+
+/* add and remove cards, keeping existing ones so they can animate */
+function syncCards() {
+  const flow = $("flow");
+  for (const card of [...flow.children])
+    if (!books.some((b) => b.id === card.dataset.id)) card.remove();
+  for (const b of books)
+    if (![...flow.children].some((c) => c.dataset.id === b.id))
+      flow.append(makeCard(b));
+}
+
 function showShelf() {
   if (pdf) return;
   book.hidden = $("bar").hidden = $("marksbtn").hidden = true;
@@ -131,85 +197,54 @@ function showShelf() {
   msg.textContent = PROMPT;
   $("shelf").hidden = !books.length;
   document.title = "Readscape | Step inside your reading space.";
-  const flow = $("flow");
-  /* keep existing cards so they can animate */
-  for (const card of [...flow.children])
-    if (!books.some((b) => b.id === card.dataset.id)) card.remove();
-  for (const b of books) {
-    if ([...flow.children].some((c) => c.dataset.id === b.id)) continue;
-    const card = document.createElement("button"),
-      img = new Image();
-    card.className = "card";
-    card.dataset.id = b.id;
-    card.ariaLabel = `${title(b)}, ${pagesText(b)}`;
-    /* thickness as a share of the cover width */
-    card.style.setProperty("--k", thick(b));
-    const [bw, bh] = size(b);
-    card.style.setProperty("--bw", bw);
-    card.style.setProperty("--bh", bh);
-    img.alt = "";
-    img.draggable = false;
-    img.onload = () => card.style.setProperty("--c", tint(img));
-    img.src = b.cover;
-    const part = (cls, ...kids) => {
-      const d = document.createElement("span");
-      d.className = cls;
-      d.append(...kids);
-      return d;
-    };
-    card.append(
-      part("shade"),
-      part("rear"),
-      part("leaves"),
-      part("head", part("ribbon")),
-      part("spine", part("label", title(b))),
-      part("front", img),
-    );
-    card.onclick = () => {
-      if (swiped) return;
-      const i = books.findIndex((x) => x.id === b.id);
-      i === active ? openBook() : select(i);
-    };
-    flow.append(card);
-  }
+  syncCards();
   select(active);
 }
 
-function select(i) {
-  if (!books.length) return;
-  active = Math.max(0, Math.min(books.length - 1, i));
-  const k = books.map(thick),
-    cards = [...$("flow").children];
-  cards.forEach((card, n) => {
-    const o = n - active,
-      side = Math.sign(o);
-    let x = 0;
-    if (o) {
-      /* half of the pulled-out book, then every spine in between */
-      let w =
-        (0.906 * size(books[active])[0] + 0.42 * k[active]) / 2 + k[n] / 2;
-      for (let i = Math.min(n, active) + 1; i < Math.max(n, active); i++)
-        w += k[i];
-      x = `calc(var(--cw) * ${side * w} + ${side * (20 + (Math.abs(o) - 1) * 2)}px)`;
-    }
-    card.style.setProperty("--x", x || "0px");
-    card.style.zIndex = 1000 - Math.abs(o);
-    card.classList.toggle("out", !o);
-    card.tabIndex = o ? -1 : 0;
-    const p = books[n];
-    card.style.setProperty(
-      "--read",
-      p.pages > 1 ? (p.page - 1) / (p.pages - 1) : 0,
-    );
-    card.classList.toggle("started", p.page > 1);
-  });
-  const b = books[active];
+/* sideways position of card n, measured from the pulled-out book */
+function cardX(n, k) {
+  const o = n - active;
+  if (!o) return "0px";
+  /* half of the pulled-out book, then every spine in between */
+  let w = (0.906 * size(books[active])[0] + 0.42 * k[active]) / 2 + k[n] / 2;
+  for (let i = Math.min(n, active) + 1; i < Math.max(n, active); i++) w += k[i];
+  const side = Math.sign(o);
+  return `calc(var(--cw) * ${side * w} + ${side * (20 + (Math.abs(o) - 1) * 2)}px)`;
+}
+
+function placeCard(card, n, k) {
+  const o = n - active,
+    { page, pages } = books[n];
+  card.style.setProperty("--x", cardX(n, k));
+  card.style.zIndex = 1000 - Math.abs(o);
+  card.classList.toggle("out", !o);
+  card.tabIndex = o ? -1 : 0;
+  card.style.setProperty("--read", pages > 1 ? (page - 1) / (pages - 1) : 0);
+  card.classList.toggle("started", page > 1);
+}
+
+/* title, page text and buttons under the shelf */
+function showInfo() {
+  const b = books[active],
+    started = b.page > 1;
   $("name").textContent = title(b);
-  $("meta").textContent =
-    b.page > 1 ? `Page ${b.page} of ${b.pages}` : pagesText(b);
-  $("read").textContent = b.page > 1 ? "Continue" : "Read";
+  $("meta").textContent = started
+    ? `Page ${b.page} of ${b.pages}`
+    : pagesText(b);
+  $("read").textContent = started ? "Continue" : "Read";
   $("back").disabled = !active;
   $("fwd").disabled = active === books.length - 1;
+}
+
+/* pull out book number i */
+function select(i) {
+  if (!books.length) return;
+  const before = active;
+  active = Math.max(0, Math.min(books.length - 1, i));
+  if (active !== before) slide();
+  const k = books.map(thick);
+  [...$("flow").children].forEach((card, n) => placeCard(card, n, k));
+  showInfo();
 }
 
 async function openBook() {
@@ -265,33 +300,23 @@ $("remove").onclick = async () => {
   showShelf();
   try {
     await store("readwrite", (st) => st.delete(b.id));
-    await store("readwrite", (st) => st.delete(b.id), "progress");
-    await store("readwrite", (st) => st.delete(b.id + ":marks"), "progress");
+    await deleteProgress(b.id);
+    await deleteProgress(b.id + ":marks");
   } catch {
     $("note").textContent = "Could not remove the saved book.";
   }
 };
 
-addEventListener("keydown", (e) => {
-  if (
-    e.ctrlKey ||
-    e.metaKey ||
-    e.altKey ||
-    $("keys").open ||
-    $("confirm").open ||
-    $("marks").open
-  )
-    return;
-  if (pdf) {
-    if (e.key === "Escape" && e.target.id !== "page") {
-      /* step out one layer at a time */
-      if (textMode && !getSelection().isCollapsed)
-        getSelection().removeAllRanges();
-      else if (textMode) setTextMode(false);
-      else z > 1 ? zoomTo(1) : closeBook();
-    }
-    return;
-  }
+/* ---------- keyboard: Esc while reading, arrows on the shelf ---------- */
+/* Esc steps out one layer at a time: selection, text mode, zoom, book */
+function stepBack() {
+  if (textMode && !getSelection().isCollapsed) getSelection().removeAllRanges();
+  else if (textMode) setTextMode(false);
+  else if (z > 1) zoomTo(1);
+  else closeBook();
+}
+
+function shelfKey(e) {
   if (!books.length) return;
   if (e.key === "ArrowLeft") select(active - 1);
   if (e.key === "ArrowRight") select(active + 1);
@@ -299,8 +324,16 @@ addEventListener("keydown", (e) => {
   if (e.key === "End") select(books.length - 1);
   if (e.key === "Delete" && !e.repeat) $("remove").click();
   if (e.key === "Enter" && e.target === document.body) openBook();
+}
+
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if ($("keys").open || $("confirm").open || $("marks").open) return;
+  if (!pdf) shelfKey(e);
+  else if (e.key === "Escape" && e.target.id !== "page") stepBack();
 });
 
+/* ---------- swipe and scroll on the shelf ---------- */
 let startX = null,
   swiped = false,
   wheelAt = 0;
@@ -356,11 +389,7 @@ function showMark() {
 }
 function setMarks(b, marks) {
   b.marks = [...marks].sort((x, y) => x - y);
-  store(
-    "readwrite",
-    (st) => st.put(b.marks, b.id + ":marks"),
-    "progress",
-  ).catch(() => {
+  writeProgress(b.id + ":marks", b.marks).catch(() => {
     $("note").textContent = "This browser could not save the bookmark.";
   });
   if (b.id === openId) showMark();
@@ -411,71 +440,78 @@ async function thumb(n, holder) {
     holder.append(c);
   } catch {} /* the page number still works without a picture */
 }
+/* one bookmark in the list: jump button and remove button */
+function markRow(b, marks, n) {
+  const here = visiblePages().includes(n),
+    pic = make("span", { className: "thumb" });
+  const label = make(
+    "span",
+    {},
+    make("b", { textContent: `Page ${n}` }),
+    make("small", {
+      textContent: here
+        ? "You are here"
+        : `${Math.round((n / N) * 100)}% through`,
+    }),
+  );
+  const jump = () => {
+    $("marks").close();
+    goTo(n);
+  };
+  const remove = () => {
+    setMarks(
+      b,
+      marks.filter((m) => m !== n),
+    );
+    listMarks(n);
+  };
+  const go = make("button", { className: "btn go", onclick: jump }, pic, label);
+  const del = make("button", {
+    className: "btn round",
+    ariaLabel: `Remove bookmark on page ${n}`,
+    onclick: remove,
+  });
+  del.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  if (here) go.ariaCurrent = "page";
+  thumb(n, pic);
+  return make("li", {}, go, del);
+}
+
+/* the "Removed page X" row with Undo */
+function removedRow(b, n) {
+  const undo = () => {
+    setMarks(b, [...marksOf(), n]);
+    listMarks();
+  };
+  return make(
+    "li",
+    { className: "removed" },
+    `Removed page ${n}`,
+    make("button", { className: "btn", textContent: "Undo", onclick: undo }),
+  );
+}
+
+/* fill the bookmarks dialog; "removed" is a page that was just deleted */
 function listMarks(removed) {
   const b = openBookData(),
-    marks = marksOf(),
-    shown = visiblePages();
-  const rows = marks.map((n) => {
-    const pic = make("span", { className: "thumb" }),
-      here = shown.includes(n),
-      go = make(
-        "button",
-        {
-          className: "btn go",
-          onclick: () => {
-            $("marks").close();
-            goTo(n);
-          },
-        },
-        pic,
-        make(
-          "span",
-          {},
-          make("b", { textContent: `Page ${n}` }),
-          make("small", { textContent: here ? "You are here" : "" }),
-        ),
-      ),
-      del = make("button", {
-        className: "btn round",
-        textContent: "✕",
-        ariaLabel: `Remove bookmark on page ${n}`,
-        onclick: () => {
-          setMarks(
-            b,
-            marks.filter((m) => m !== n),
-          );
-          listMarks(n);
-        },
-      });
-    if (here) go.ariaCurrent = "page";
-    thumb(n, pic);
-    return make("li", {}, go, del);
-  });
-  if (removed)
-    rows.push(
-      make(
-        "li",
-        {},
-        `Removed page ${removed}`,
-        make("button", {
-          className: "btn",
-          textContent: "Undo",
-          onclick: () => {
-            setMarks(b, [...marksOf(), removed]);
-            listMarks();
-          },
-        }),
-      ),
-    );
+    marks = marksOf();
+  const rows = marks.map((n) => markRow(b, marks, n));
+  if (removed) rows.push(removedRow(b, removed));
   if (!rows.length)
     rows.push(
       make("li", {
+        className: "empty",
         textContent:
           "No bookmarks yet. Press the ribbon button below the book to save your place.",
       }),
     );
+  $("marksub").textContent = marks.length
+    ? `${marks.length} saved ${marks.length === 1 ? "page" : "pages"}`
+    : "";
   $("marklist").replaceChildren(...rows);
 }
+
 $("mark").onclick = toggleMark;
 $("marksbtn").onclick = () => {
   if (turn || !openBookData()) return;
@@ -494,40 +530,52 @@ addEventListener("keydown", (e) => {
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("sw.js").catch(() => {});
 
+/* ---------- start-up: bring back the saved shelf ---------- */
+/* move the book saved by the old version onto the shelf */
+async function upgradeOldBook(file) {
+  const b = await makeBook(file);
+  b.page = Number(localStorage.getItem("Readscape-page")) || 1;
+  books.push(b);
+  await save(b);
+  await store("readwrite", (st) => st.delete("last"));
+}
+
+async function loadBooks() {
+  const keys = await store("readonly", (st) => st.getAllKeys());
+  for (const key of keys) {
+    const value = await store("readonly", (st) => st.get(key));
+    if (key === "last") await upgradeOldBook(value);
+    else books.push(value);
+  }
+}
+
+/* saved page and bookmarks for every book */
+async function loadProgress() {
+  for (const b of books) {
+    const page = await readProgress(b.id);
+    if (page) b.page = page;
+    b.marks = (await readProgress(b.id + ":marks")) || [];
+  }
+}
+
+/* books saved earlier have no size yet: measure them and redo the cover */
+async function measureOldBooks() {
+  for (const b of books.filter((x) => !x.w)) {
+    try {
+      const { w, h, cover } = await makeBook(b.file);
+      Object.assign(b, { w, h, cover });
+      await save(b);
+    } catch {}
+  }
+}
+
 (async () => {
   try {
-    const keys = await store("readonly", (st) => st.getAllKeys());
-    for (const key of keys) {
-      const value = await store("readonly", (st) => st.get(key));
-      if (key !== "last") books.push(value);
-      else {
-        /* move the book saved by the old version onto the shelf */
-        const b = await makeBook(value);
-        b.page = Number(localStorage.getItem("Readscape-page")) || 1;
-        books.push(b);
-        await save(b);
-        await store("readwrite", (st) => st.delete("last"));
-      }
-    }
-    for (const b of books) {
-      const page = await store("readonly", (st) => st.get(b.id), "progress");
-      if (page) b.page = page;
-      b.marks =
-        (await store(
-          "readonly",
-          (st) => st.get(b.id + ":marks"),
-          "progress",
-        )) || [];
-    }
+    await loadBooks();
+    await loadProgress();
+    /* ids start with the time added, so this is oldest first */
     books.sort((a, b) => parseInt(a.id) - parseInt(b.id));
-    /* books saved earlier have no size yet: measure them and redo the cover */
-    for (const b of books.filter((x) => !x.w)) {
-      try {
-        const { w, h, cover } = await makeBook(b.file);
-        Object.assign(b, { w, h, cover });
-        await save(b);
-      } catch {}
-    }
+    await measureOldBooks();
   } catch {}
   showShelf();
 })();
