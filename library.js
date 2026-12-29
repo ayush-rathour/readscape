@@ -22,9 +22,10 @@ function store(mode, action, name = "books") {
   });
 }
 const save = (b) =>
-  store("readwrite", (st) => st.put(b, b.id)).catch(() => {
-    $("note").textContent = "This browser could not save the book.";
-  });
+  store("readwrite", (st) => st.put(b, b.id)).then(
+    () => true,
+    () => false,
+  );
 function savePage(page) {
   const b = books.find((x) => x.id === openId);
   if (b && b.page !== page) {
@@ -68,13 +69,15 @@ async function makeBook(file) {
 async function addFiles(files) {
   if (!files.length) return;
   if (pdf) closeBook();
-  const failed = [];
+  const failed = [],
+    unsaved = [];
   for (const file of files) {
     const same = books.findIndex(
       (b) => b.name === file.name && b.file.size === file.size,
     );
     if (same >= 0) {
       active = same;
+      if (!(await save(books[same]))) unsaved.push(file.name);
       continue;
     }
     $("note").textContent = `Adding ${file.name}…`;
@@ -82,14 +85,20 @@ async function addFiles(files) {
       const b = await makeBook(file);
       active = books.push(b) - 1;
       showShelf();
-      await save(b);
+      if (!(await save(b))) unsaved.push(file.name);
     } catch {
       failed.push(file.name);
     }
   }
-  $("note").textContent = failed.length
-    ? `Could not add ${failed.join(", ")}. Use unlocked PDF files.`
-    : "";
+  /* one message for both problems, so neither wipes the other */
+  $("note").textContent = [
+    failed.length &&
+      `Could not add ${failed.join(", ")}. Use unlocked PDF files.`,
+    unsaved.length &&
+      `Could not save ${unsaved.join(", ")}. It will be gone after you close this tab. Free some storage and add it again.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
   showShelf();
 }
 
@@ -117,7 +126,7 @@ function tint(img) {
 
 function showShelf() {
   if (pdf) return;
-  book.hidden = $("bar").hidden = true;
+  book.hidden = $("bar").hidden = $("marksbtn").hidden = true;
   drop.hidden = books.length > 0;
   msg.textContent = PROMPT;
   $("shelf").hidden = !books.length;
@@ -210,13 +219,17 @@ async function openBook() {
   openId = b.id;
   document.title = title(b) + " | Readscape";
   savePage(current());
+  showMark();
 }
 
 function closeBook() {
+  for (const id of ["marks", "keys"]) $(id).close();
   if (textMode) setTextMode(false);
   loadId++;
   openId = turn = drag = null;
   cache.clear();
+  clearTimeout(noteTimer);
+  $("note").classList.remove("toast");
   pdf?.destroy();
   pdf = null;
   $("note").textContent = "";
@@ -253,13 +266,21 @@ $("remove").onclick = async () => {
   try {
     await store("readwrite", (st) => st.delete(b.id));
     await store("readwrite", (st) => st.delete(b.id), "progress");
+    await store("readwrite", (st) => st.delete(b.id + ":marks"), "progress");
   } catch {
     $("note").textContent = "Could not remove the saved book.";
   }
 };
 
 addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || $("keys").open || $("confirm").open)
+  if (
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    $("keys").open ||
+    $("confirm").open ||
+    $("marks").open
+  )
     return;
   if (pdf) {
     if (e.key === "Escape" && e.target.id !== "page") {
@@ -303,6 +324,176 @@ $("flow").onwheel = (e) => {
   select(active + Math.sign(d));
 };
 
+/* ---------- bookmarks ---------- */
+const openBookData = () => books.find((b) => b.id === openId);
+/* the one or two page numbers on screen */
+const visiblePages = () =>
+  (double ? [2 * s, 2 * s + 1] : [s]).filter((n) => n >= 1 && n <= N);
+
+const marksOf = () => openBookData()?.marks || [];
+const make = (tag, props, ...kids) => {
+  const x = Object.assign(document.createElement(tag), props);
+  x.append(...kids);
+  return x;
+};
+
+/* footer button, corner button and the ribbons on the pages */
+function showMark() {
+  const marks = marksOf(),
+    on = visiblePages().some((n) => marks.includes(n)),
+    btn = $("mark");
+  btn.classList.toggle("saved", on);
+  btn.ariaPressed = String(on);
+  btn.ariaLabel = on ? "Remove bookmark" : "Bookmark this page";
+  btn.title = btn.ariaLabel + " (B)";
+  $("marksbtn").hidden = !openBookData() || N < 2;
+  $("markcount").textContent = marks.length || "";
+  for (const page of book.querySelectorAll(".page")) {
+    page.querySelector(".flag")?.remove();
+    if (marks.includes(Number(page.dataset.n)))
+      page.append(make("i", { className: "flag" }));
+  }
+}
+function setMarks(b, marks) {
+  b.marks = [...marks].sort((x, y) => x - y);
+  store(
+    "readwrite",
+    (st) => st.put(b.marks, b.id + ":marks"),
+    "progress",
+  ).catch(() => {
+    $("note").textContent = "This browser could not save the bookmark.";
+  });
+  if (b.id === openId) showMark();
+}
+function undoNote(text, undo) {
+  const note = $("note");
+  const done = () => {
+    note.textContent = "";
+    note.classList.remove("toast");
+  };
+  clearTimeout(noteTimer);
+  note.classList.add("toast");
+  note.replaceChildren(
+    text,
+    make("button", {
+      className: "btn",
+      textContent: "Undo",
+      onclick: () => (done(), undo()),
+    }),
+  );
+  noteTimer = setTimeout(done, 5000);
+}
+/* one tap saves the spread you are on; tap again to remove it */
+function toggleMark() {
+  const b = openBookData();
+  if (!b || turn) return;
+  const before = b.marks || [],
+    shown = visiblePages(),
+    had = before.some((n) => shown.includes(n));
+  setMarks(
+    b,
+    had ? before.filter((n) => !shown.includes(n)) : [...before, shown[0]],
+  );
+  undoNote(had ? "Bookmark removed" : `Bookmarked page ${shown[0]}`, () =>
+    setMarks(b, before),
+  );
+}
+
+async function thumb(n, holder) {
+  try {
+    const page = await pdf.getPage(n),
+      vp = page.getViewport({
+        scale: 120 / page.getViewport({ scale: 1 }).width,
+      }),
+      c = make("canvas", { width: vp.width, height: vp.height });
+    await page.render({ canvasContext: c.getContext("2d"), viewport: vp })
+      .promise;
+    holder.append(c);
+  } catch {} /* the page number still works without a picture */
+}
+function listMarks(removed) {
+  const b = openBookData(),
+    marks = marksOf(),
+    shown = visiblePages();
+  const rows = marks.map((n) => {
+    const pic = make("span", { className: "thumb" }),
+      here = shown.includes(n),
+      go = make(
+        "button",
+        {
+          className: "btn go",
+          onclick: () => {
+            $("marks").close();
+            goTo(n);
+          },
+        },
+        pic,
+        make(
+          "span",
+          {},
+          make("b", { textContent: `Page ${n}` }),
+          make("small", { textContent: here ? "You are here" : "" }),
+        ),
+      ),
+      del = make("button", {
+        className: "btn round",
+        textContent: "✕",
+        ariaLabel: `Remove bookmark on page ${n}`,
+        onclick: () => {
+          setMarks(
+            b,
+            marks.filter((m) => m !== n),
+          );
+          listMarks(n);
+        },
+      });
+    if (here) go.ariaCurrent = "page";
+    thumb(n, pic);
+    return make("li", {}, go, del);
+  });
+  if (removed)
+    rows.push(
+      make(
+        "li",
+        {},
+        `Removed page ${removed}`,
+        make("button", {
+          className: "btn",
+          textContent: "Undo",
+          onclick: () => {
+            setMarks(b, [...marksOf(), removed]);
+            listMarks();
+          },
+        }),
+      ),
+    );
+  if (!rows.length)
+    rows.push(
+      make("li", {
+        textContent:
+          "No bookmarks yet. Press the ribbon button below the book to save your place.",
+      }),
+    );
+  $("marklist").replaceChildren(...rows);
+}
+$("mark").onclick = toggleMark;
+$("marksbtn").onclick = () => {
+  if (turn || !openBookData()) return;
+  listMarks();
+  $("marks").showModal();
+};
+$("marks").onclick = (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close();
+};
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !pdf) return;
+  if (e.key.toLowerCase() !== "l" || e.target.id === "page") return;
+  if (!$("keys").open && !$("marks").open) $("marksbtn").click();
+});
+
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+
 (async () => {
   try {
     const keys = await store("readonly", (st) => st.getAllKeys());
@@ -321,6 +512,12 @@ $("flow").onwheel = (e) => {
     for (const b of books) {
       const page = await store("readonly", (st) => st.get(b.id), "progress");
       if (page) b.page = page;
+      b.marks =
+        (await store(
+          "readonly",
+          (st) => st.get(b.id + ":marks"),
+          "progress",
+        )) || [];
     }
     books.sort((a, b) => parseInt(a.id) - parseInt(b.id));
     /* books saved earlier have no size yet: measure them and redo the cover */

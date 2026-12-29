@@ -190,6 +190,7 @@ function draw() {
     $("page").max = N;
     $("total").textContent = N;
     savePage(current());
+    showMark();
     for (const k of cache.keys())
       if (Math.abs(k - current()) > 5) cache.delete(k);
     for (let n = current() - 2; n <= current() + 4; n++)
@@ -634,7 +635,8 @@ const help = $("keys");
 $("helpbtn").onclick = () => help.showModal();
 addEventListener("keydown", (e) => {
   /* leave browser shortcuts such as Alt+Left and Ctrl +/- alone */
-  if (e.ctrlKey || e.metaKey || e.altKey || $("confirm").open) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || $("confirm").open || $("marks").open)
+    return;
   if (help.open) {
     if (e.key === "?") help.close();
     return;
@@ -670,6 +672,7 @@ addEventListener("keydown", (e) => {
     else if (key === "f" && document.fullscreenEnabled) $("full").click();
     else if (key === "m") $("mute").click();
     else if (key === "t") $("textmode").click();
+    else if (key === "b") $("mark").click();
     else if (key !== "o" && key !== "?") return;
     e.preventDefault();
   }
@@ -723,6 +726,7 @@ addEventListener("resize", () => {
 let textMode = false,
   noteTimer;
 function flashNote(text) {
+  $("note").classList.remove("toast");
   clearTimeout(noteTimer);
   $("note").textContent = text;
   noteTimer = setTimeout(() => ($("note").textContent = ""), 3000);
@@ -794,6 +798,7 @@ async function addLayer(holder, n) {
   return links > 0 || content.items.some((i) => i.str?.trim());
 }
 function setTextMode(on) {
+  $("note").classList.remove("toast");
   textMode = on;
   $("textmode").ariaPressed = String(on);
   book.classList.toggle("reading-text", on);

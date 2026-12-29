@@ -7,9 +7,19 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <title>Readscape | Step inside your reading space.</title>
+    <meta name="description" content="Read any PDF like a real book. Turn pages, save bookmarks and keep your shelf on your own device." />
+    <meta name="author" content="AR.dev" />
+    <meta name="theme-color" content="#12141a" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Readscape" />
+    <meta property="og:description" content="Read any PDF like a real book, right on your device." />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=SUSE:wght@500&display=swap"
+      crossorigin
     />
     <link rel="stylesheet" href="style.css" />
   </head>
@@ -158,6 +168,9 @@
           <path d="m9 18 6-6-6-6" />
         </svg>
       </button>
+      <button id="mark" class="btn round" aria-label="Bookmark this page" aria-pressed="false" title="Bookmark this page (B)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" /></svg>
+      </button>
       <button
         id="zoomout"
         class="btn round zoom"
@@ -238,6 +251,16 @@
     >
       ?
     </button>
+    <button id="marksbtn" class="btn" title="All bookmarks (L)" hidden>
+      Bookmarks <span id="markcount"></span>
+    </button>
+    <dialog id="marks" aria-labelledby="markshead">
+      <header>
+        <h2 id="markshead">Bookmarks</h2>
+        <form method="dialog"><button class="btn round" aria-label="Close">✕</button></form>
+      </header>
+      <ul id="marklist"></ul>
+    </dialog>
     <dialog
       id="confirm"
       aria-labelledby="confirmhead"
@@ -270,27 +293,39 @@
               <dd><kbd>←</kbd><kbd>→</kbd></dd>
             </div>
             <div>
-              <dt>Next / Previous page</dt>
-              <dd><kbd>Space</kbd>/<kbd>Shift</kbd><kbd>Space</kbd></dd>
+              <dt>Next page</dt>
+              <dd><kbd>Space</kbd></dd>
             </div>
             <div>
-              <dt>First or last page</dt>
+              <dt>Previous page</dt>
+              <dd><kbd>Shift</kbd><kbd>Space</kbd></dd>
+            </div>
+            <div>
+              <dt>First / last page</dt>
               <dd><kbd>Home</kbd><kbd>End</kbd></dd>
             </div>
             <div>
-              <dt>Go to a page</dt>
+              <dt>Go to page</dt>
               <dd><kbd>G</kbd></dd>
             </div>
             <div>
-              <dt>Zoom in, out, reset</dt>
+              <dt>Zoom / reset</dt>
               <dd><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd></dd>
             </div>
             <div>
-              <dt>Select text and links</dt>
+              <dt>Bookmark page</dt>
+              <dd><kbd>B</kbd></dd>
+            </div>
+            <div>
+              <dt>All bookmarks</dt>
+              <dd><kbd>L</kbd></dd>
+            </div>
+            <div>
+              <dt>Select text</dt>
               <dd><kbd>T</kbd></dd>
             </div>
             <div>
-              <dt>Stop selecting, reset zoom, shelf</dt>
+              <dt>Step back</dt>
               <dd><kbd>Esc</kbd></dd>
             </div>
           </dl>
@@ -299,19 +334,19 @@
           <h3>Shelf</h3>
           <dl>
             <div>
-              <dt>Choose a book</dt>
+              <dt>Choose book</dt>
               <dd><kbd>←</kbd><kbd>→</kbd></dd>
             </div>
             <div>
-              <dt>First or last book</dt>
+              <dt>First / last</dt>
               <dd><kbd>Home</kbd><kbd>End</kbd></dd>
             </div>
             <div>
-              <dt>Open book</dt>
+              <dt>Open</dt>
               <dd><kbd>Enter</kbd></dd>
             </div>
             <div>
-              <dt>Remove book</dt>
+              <dt>Remove</dt>
               <dd><kbd>Delete</kbd></dd>
             </div>
             <div>
@@ -328,7 +363,7 @@
               <dd><kbd>F</kbd></dd>
             </div>
             <div>
-              <dt>Sound on or off</dt>
+              <dt>Sound</dt>
               <dd><kbd>M</kbd></dd>
             </div>
           </dl>
