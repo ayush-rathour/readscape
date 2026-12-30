@@ -592,7 +592,7 @@ async function measureOldBooks() {
 /* ---------- Wikipedia: lay the article out as a book (PDF), then treat it like any book ---------- */
 let wikiJob = null;
 /* bump when the article layout changes, so old copies are rebuilt */
-const WIKI_LAYOUT = 5;
+const WIKI_LAYOUT = 6;
 
 /* a pasted article link -> { key, name, pdf }, or null if it isn't one */
 function wikiLink(text) {
@@ -779,39 +779,169 @@ const rethrowAbort = (err) => {
   if (err.name === "AbortError") throw err;
 };
 
+/* ---------- book fonts: small files, each fetched only if an article needs it ---------- */
+const FONT_CDN = "https://cdn.jsdelivr.net/npm/@fontsource/";
+const fontFile = (family, subset, weight = 400, style = "normal") =>
+  `${FONT_CDN}${family}@5.3.1/files/${family}-${subset}-${weight}-${style}.woff`;
+const SERIF = [
+  "latin",
+  "latin-ext",
+  "greek",
+  "greek-ext",
+  "cyrillic",
+  "cyrillic-ext",
+  "vietnamese",
+  "math",
+];
+/* files to try, in order, for one text style */
+const fontChain = (weight, style) => [
+  ...SERIF.map((s) => fontFile("noto-serif", s, weight, style)),
+  fontFile("noto-serif-devanagari", "devanagari", weight),
+  fontFile("noto-sans-math", "latin"),
+  fontFile("noto-sans-symbols-2", "symbols"),
+];
+
+/* unpack a .woff into a plain TrueType font, so it can be embedded whole
+   (pdf-lib's trimming of fonts left some characters blank) */
+async function unwrapWoff(buffer) {
+  const src = new DataView(buffer),
+    count = src.getUint16(12);
+  const tables = await Promise.all(
+    Array.from({ length: count }, async (_, i) => {
+      const at = 44 + i * 20,
+        [tag, offset, packed, size, sum] = [0, 4, 8, 12, 16].map((n) =>
+          src.getUint32(at + n),
+        );
+      let data = new Blob([new Uint8Array(buffer, offset, packed)]);
+      if (packed < size)
+        data = new Response(
+          data.stream().pipeThrough(new DecompressionStream("deflate")),
+        );
+      return { tag, sum, data: new Uint8Array(await data.arrayBuffer()) };
+    }),
+  );
+
+  const padded = (n) => (n + 3) & ~3;
+  let offset = 12 + count * 16;
+  const out = new Uint8Array(
+      tables.reduce((n, t) => n + padded(t.data.length), offset),
+    ),
+    view = new DataView(out.buffer),
+    power = Math.floor(Math.log2(count));
+  view.setUint32(0, src.getUint32(4));
+  view.setUint16(4, count);
+  view.setUint16(6, 16 << power);
+  view.setUint16(8, power);
+  view.setUint16(10, count * 16 - (16 << power));
+  tables.forEach(({ tag, sum, data }, i) => {
+    [tag, sum, offset, data.length].forEach((v, n) =>
+      view.setUint32(12 + i * 16 + n * 4, v),
+    );
+    out.set(data, offset);
+    offset += padded(data.length);
+  });
+  return out;
+}
+
+async function loadFontFile(url, signal) {
+  const res = await fetchTwice(url, { signal });
+  return unwrapWoff(await res.arrayBuffer());
+}
+
+/* one text style made of several fonts, used like a single pdf-lib font */
+async function makeFamily(doc, urls, chars, loadFont) {
+  const fonts = [],
+    wanted = new Set(chars);
+  for (const url of urls) {
+    if (fonts.length && !wanted.size) break;
+    const data = await loadFont(url),
+      probe = fontkit.create(data),
+      has = new Set(probe.characterSet),
+      found = [...wanted].filter((ch) => has.has(ch.codePointAt(0)));
+    if (fonts.length && !found.length) continue;
+    found.forEach((ch) => wanted.delete(ch));
+    /* Hindi must be trimmed, or its joined letters break */
+    const subset = url.includes("devanagari");
+    fonts.push({ font: await doc.embedFont(data, { subset }), has });
+  }
+
+  /* split text into stretches that share a font */
+  const runs = (text) => {
+    const out = [];
+    for (const ch of text) {
+      const code = ch.codePointAt(0),
+        last = out[out.length - 1],
+        /* joiners and accents stay with the letter before them */
+        stick = last && /[\p{M}\u200c\u200d]/u.test(ch),
+        font = stick
+          ? last.font
+          : (fonts.find((f) => f.has.has(code)) || fonts[0]).font;
+      if (last && last.font === font) last.text += ch;
+      else out.push({ font, text: ch });
+    }
+    return out;
+  };
+  return {
+    runs,
+    has: (ch) => fonts.some((f) => f.has.has(ch.codePointAt(0))),
+    widthOfTextAtSize: (text, size) =>
+      runs(text).reduce(
+        (sum, r) => sum + r.font.widthOfTextAtSize(r.text, size),
+        0,
+      ),
+  };
+}
+
+function drawRuns(page, text, { x, y, font, size, color }) {
+  for (const r of font.runs(text)) {
+    page.drawText(r.text, { x, y, font: r.font, size, color });
+    x += r.font.widthOfTextAtSize(r.text, size);
+  }
+}
+
 /* typeset the blocks from readArticle into an A5 PDF */
-async function layoutBook(name, blocks, cover, loadImage, loadMath) {
-  const { PDFDocument, StandardFonts, PDFHexString, rgb, setWordSpacing } =
-    PDFLib;
+async function layoutBook(name, blocks, cover, loadImage, loadMath, loadFont) {
+  const { PDFDocument, PDFHexString, rgb } = PDFLib;
   const doc = await PDFDocument.create(),
-    font = await doc.embedFont(StandardFonts.TimesRoman),
-    bold = await doc.embedFont(StandardFonts.TimesRomanBold),
-    italic = await doc.embedFont(StandardFonts.TimesRomanItalic),
-    known = new Set(font.getCharacterSet()),
     ink = rgb(0.09, 0.08, 0.07),
     grey = rgb(0.42, 0.4, 0.38),
     COLUMN = PW - MX * 2;
+  doc.registerFontkit(fontkit);
 
-  /* the built-in font only has Latin letters: strip accents it lacks, drop other scripts */
+  /* every character this article uses, so only the needed fonts are loaded */
+  const chars = new Set(
+    [
+      name,
+      "Contents …•□0123456789",
+      ...blocks.flatMap((b) => [b.text || "", b.caption || ""]),
+      ...(blocks.math || []).map((m) => m.tex),
+    ]
+      .join("")
+      .normalize("NFC")
+      .replace(/[\s\p{C}]/gu, ""),
+  );
+  const font = await makeFamily(doc, fontChain(400, "normal"), chars, loadFont),
+    bold = await makeFamily(doc, fontChain(700, "normal"), chars, loadFont),
+    italic = await makeFamily(doc, fontChain(400, "italic"), chars, loadFont);
+
+  /* nothing is silently removed: a character no font has is shown as a box */
   let total = 0,
     lost = 0;
   const clean = (s) => {
     let out = "";
-    for (const ch of s) {
-      if (/[\ue000-\uf8ff]/.test(ch)) {
+    for (const ch of s.normalize("NFC")) {
+      /* link and formula marks, spaces and joiners pass through */
+      if (/[\ue000-\uf8ff\s\u200c\u200d]/.test(ch)) {
         out += ch;
         continue;
       }
+      if (/\p{C}/u.test(ch)) continue; // invisible control characters
       total++;
-      if (known.has(ch.codePointAt(0))) {
-        out += ch;
-        continue;
+      if (font.has(ch)) out += ch;
+      else {
+        out += "□";
+        if (/\p{L}/u.test(ch)) lost++;
       }
-      const plain = [...ch.normalize("NFKD")]
-        .filter((c) => known.has(c.codePointAt(0)))
-        .join("");
-      if (plain) out += plain;
-      else if (/\p{L}/u.test(ch)) lost++;
     }
     return out
       .replace(/\(\s*(?:[A-Za-z ]+:)?\s*[;,]?\s*\)/g, "")
@@ -896,7 +1026,7 @@ async function layoutBook(name, blocks, cover, loadImage, loadMath) {
     if (y - h < BOTTOM) newPage();
   };
   const drawText = (text, x, f, size, color = ink) =>
-    page.drawText(strip(text), { x, y: y - size, font: f, size, color });
+    drawRuns(page, strip(text), { x, y: y - size, font: f, size, color });
 
   const addLink = (url, rect) => {
     const hex = [...url]
@@ -918,15 +1048,7 @@ async function layoutBook(name, blocks, cover, loadImage, loadMath) {
   /* justified paragraph; the last line stays ragged */
   const paragraph = (
     text,
-    {
-      f = font,
-      size = BODY,
-      lead = LEAD,
-      left = 0,
-      indent = 0,
-      bullet,
-      color,
-    } = {},
+    { f = font, size = BODY, lead = LEAD, left = 0, indent = 0, bullet } = {},
   ) => {
     text = text.replace(MATH, (ch) => {
       const m = mathFor(ch);
@@ -949,7 +1071,6 @@ async function layoutBook(name, blocks, cover, loadImage, loadMath) {
             : 0;
       if (bullet && !i) drawText("•", MX + left - 10, f, size);
       const spacing = extra < size * 0.6 ? extra : 0;
-      page.pushOperators(setWordSpacing(spacing));
       const at = (end) => {
         const before = line.slice(0, end);
         return (
@@ -960,7 +1081,7 @@ async function layoutBook(name, blocks, cover, loadImage, loadMath) {
       };
       /* text and formulas, one stretch at a time */
       let pos = 0;
-      for (const part of line.split(/([\uf000-\uf8ff])/)) {
+      for (const part of line.split(/( |[\uf000-\uf8ff])/)) {
         if (/^[\uf000-\uf8ff]$/.test(part)) {
           const b = formulaBox(part, size);
           page.drawImage(b.image, {
@@ -969,10 +1090,9 @@ async function layoutBook(name, blocks, cover, loadImage, loadMath) {
             width: b.w,
             height: b.h,
           });
-        } else if (part) drawText(part, at(pos), f, size, color);
+        } else if (part.trim()) drawText(part, at(pos), f, size);
         pos += part.length;
       }
-      page.pushOperators(setWordSpacing(0));
       /* lay a clickable area over every linked stretch of this line */
       let from = 0;
       const area = (end) => {
@@ -1090,7 +1210,7 @@ async function layoutBook(name, blocks, cover, loadImage, loadMath) {
   const running = strip(wrap(clean(name), italic, 8.5, COLUMN)[0] || "");
   doc.getPages().forEach((p, i) => {
     if (i < (cover ? 1 : 0) + contents.length) return;
-    p.drawText(running, {
+    drawRuns(p, running, {
       x: (PW - italic.widthOfTextAtSize(running, 8.5)) / 2,
       y: PH - 32,
       size: 8.5,
@@ -1098,7 +1218,7 @@ async function layoutBook(name, blocks, cover, loadImage, loadMath) {
       color: grey,
     });
     const n = String(i + 1);
-    p.drawText(n, {
+    drawRuns(p, n, {
       x: (PW - font.widthOfTextAtSize(n, 9)) / 2,
       y: 28,
       size: 9,
@@ -1174,6 +1294,7 @@ async function makeArticleBook(link, signal) {
     cover,
     (src) => loadPicture(src, signal),
     (m) => loadFormula(m, signal),
+    (url) => loadFontFile(url, signal),
   );
 }
 

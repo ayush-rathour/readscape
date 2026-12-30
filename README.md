@@ -124,7 +124,7 @@ Upload the files to any static host, such as GitHub Pages, Netlify, Vercel or Cl
 | Anywhere | Add source                | <kbd>O</kbd>                                                         |
 | Anywhere | Full screen               | <kbd>F</kbd>                                                         |
 | Anywhere | Sound on / off            | <kbd>M</kbd>                                                         |
-| Anywhere | Settings / hints          | <kbd>S</kbd> / <kbd>?</kbd>                                          |
+| Anywhere | Settings / Shortcuts      | <kbd>S</kbd> / <kbd>?</kbd>                                          |
 
 ## Tech stack
 

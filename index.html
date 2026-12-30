@@ -65,7 +65,6 @@
           device.</span
         >
         <button type="button" class="btn primary">Add a source</button>
-        <span id="msg" role="status"></span>
         <span class="steps">
           <span><span>Every book gets its own cover.</span></span>
           <span><span>Drag a corner, tap a page or use arrow keys.</span></span>
@@ -201,9 +200,7 @@
         title="Select text and open links (T)"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M8 4c2.5 0 4 1 4 3v10c0 2-1.5 3-4 3M16 4c-2.5 0-4 1-4 3v10c0 2 1.5 3 4 3M9.5 12h5"
-          />
+          <path d="M4 5h16M4 10h6M4 15h4M11.5 10.5l9 3.4-3.9 1.4-1.4 3.9z" />
         </svg>
       </button>
       <button
@@ -316,9 +313,7 @@
             <small>From a link</small>
           </button>
         </div>
-        <p class="hint">
-          Your shelf stays on this device.
-        </p>
+        <p class="hint">Your shelf stays on this device.</p>
       </div>
       <form id="wikiform" hidden>
         <header>
@@ -402,7 +397,7 @@
       </div>
       <div class="item">
         <button class="btn" data-sub="sub-hints" aria-expanded="false">
-          Hints
+          Shortcuts
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="m9 18 6-6-6-6" />
           </svg>
@@ -495,7 +490,7 @@
                   <dd><kbd>S</kbd></dd>
                 </div>
                 <div>
-                  <dt>Hints</dt>
+                  <dt>Shortcuts</dt>
                   <dd><kbd>?</kbd></dd>
                 </div>
               </dl>
@@ -507,6 +502,8 @@
     <!-- PDF libraries first; library.js depends on script.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/regenerator-runtime@0.14.1/runtime.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js"></script>
     <script src="script.js"></script>
     <script src="library.js"></script>
   </body>

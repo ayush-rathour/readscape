@@ -182,15 +182,6 @@ body {
 .over #drop .primary {
   background: var(--gold-hi);
 }
-#msg {
-  max-width: 24ch;
-  font-size: 13px;
-  line-height: 1.5;
-}
-#msg:not(:empty) {
-  margin-top: 12px;
-  color: var(--soft);
-}
 .steps {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -383,11 +374,6 @@ footer .btn,
 }
 
 /* ---------- page area ---------- */
-input[type="file"] {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-}
 main {
   flex: 1;
   min-height: 0;
@@ -395,6 +381,7 @@ main {
   place-items: center;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+  overflow-x: clip;
 }
 
 /* ---------- book and turning pages ---------- */
@@ -1328,9 +1315,6 @@ footer #textmode[aria-pressed="true"] {
 #keys .item + .item,
 #keys .sub > label + label {
   margin-top: 4px;
-}
-#keys input {
-  accent-color: var(--accent);
 }
 
 /* theme and sound choices: full rows with a tick */

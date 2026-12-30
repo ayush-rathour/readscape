@@ -20,11 +20,7 @@ const $ = (id) => document.getElementById(id);
 const noteEl = $("note"), // status and toast line
   book = $("book"),
   desk = $("desk"),
-  msg = $("msg"),
   drop = $("drop");
-/* library.js restores this; empty because the welcome text already says it */
-const PROMPT = "";
-msg.textContent = PROMPT;
 let pdf,
   N = 0,
   s = 0,
@@ -268,7 +264,6 @@ function build(rightX) {
   const over = el("clip", box);
   turn.rigid = isHardCover(front) || isHardCover(back);
   turn.parts = {
-    box,
     f,
     b,
     under,
