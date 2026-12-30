@@ -1,8 +1,41 @@
-/* ---------- the shelf: many books, one open at a time ---------- */
+/*
+  Readscape library: saved books, the shelf, bookmarks, Wikipedia articles and
+  the add-a-source dialog. Loaded after script.js and shares its globals.
+*/
+
+/* ---------- helpers ---------- */
+/* a new element with properties and children */
+const make = (tag, props, ...kids) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids);
+  return node;
+};
+const part = (className, ...kids) => make("span", { className }, ...kids);
+/* draw a PDF page onto a new canvas */
+async function pageCanvas(page, viewport) {
+  const canvas = make("canvas", {
+    width: viewport.width,
+    height: viewport.height,
+  });
+  await page.render({ canvasContext: canvas.getContext("2d"), viewport })
+    .promise;
+  return canvas;
+}
+const toJpeg = (canvas, quality = 0.92) =>
+  canvas.toDataURL("image/jpeg", quality);
+/* clicking a dialog's dimmed backdrop closes it */
+const closeOnBackdrop = (dialog) => {
+  dialog.onclick = (e) => {
+    if (e.target === dialog) dialog.close();
+  };
+};
+
+/* ---------- storage ---------- */
 let books = [],
   active = 0,
   openId = null;
 
+/* run one IndexedDB request and resolve with its result */
 function store(mode, action, name = "books") {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open("Readscape", 2);
@@ -28,6 +61,7 @@ const writeProgress = (key, value) =>
   store("readwrite", (st) => st.put(value, key), "progress");
 const deleteProgress = (key) =>
   store("readwrite", (st) => st.delete(key), "progress");
+const marksKey = (id) => id + ":marks";
 
 /* save a whole book; true if it worked */
 const save = (b) =>
@@ -41,10 +75,11 @@ function savePage(page) {
   if (!b || b.page === page) return;
   b.page = page;
   writeProgress(b.id, page).catch(() => {
-    $("note").textContent = "This browser could not save your page.";
+    noteEl.textContent = "This browser could not save your page.";
   });
 }
 
+/* ---------- adding books ---------- */
 /* first page becomes the cover */
 async function makeBook(file) {
   const doc = await openPdf(await file.arrayBuffer());
@@ -54,11 +89,7 @@ async function makeBook(file) {
       vp = page.getViewport({
         scale: 1100 / Math.max(size.width, size.height),
       }),
-      c = document.createElement("canvas");
-    c.width = vp.width;
-    c.height = vp.height;
-    await page.render({ canvasContext: c.getContext("2d"), viewport: vp })
-      .promise;
+      cover = await pageCanvas(page, vp);
     return {
       id: Date.now() + "-" + Math.random().toString(36).slice(2),
       file,
@@ -67,7 +98,7 @@ async function makeBook(file) {
       w: size.width,
       h: size.height,
       page: 1,
-      cover: c.toDataURL("image/jpeg", 0.92),
+      cover: toJpeg(cover),
     };
   } finally {
     doc.destroy();
@@ -84,7 +115,7 @@ async function addOne(file) {
     active = same;
     return (await save(books[same])) ? "ok" : "unsaved";
   }
-  $("note").textContent = `Adding ${file.name}…`;
+  noteEl.textContent = `Adding ${file.name}…`;
   try {
     const b = await makeBook(file);
     active = books.push(b) - 1;
@@ -103,7 +134,7 @@ async function addFiles(files) {
 
   /* one message for both problems, so neither wipes the other */
   const { failed, unsaved } = names;
-  $("note").textContent = [
+  noteEl.textContent = [
     failed.length &&
       `Could not add ${failed.join(", ")}. Use unlocked PDF files.`,
     unsaved.length &&
@@ -114,11 +145,12 @@ async function addFiles(files) {
   showShelf();
 }
 
+/* ---------- the shelf ---------- */
 const pagesText = (b) => `${b.pages} ${b.pages === 1 ? "page" : "pages"}`;
-const title = (b) => b.name.replace(/\.pdf$/i, "");
+const bookTitle = (b) => b.name.replace(/\.pdf$/i, "");
 
 /* cover size in shelf units (A4 is 1 x 1.414), keeping the page's shape */
-function size(b) {
+function coverSize(b) {
   const w = (b.w || 595) / 595,
     h = (b.h || 842) / 595;
   /* enlarge tiny pages, shrink any that would not fit the shelf */
@@ -126,7 +158,7 @@ function size(b) {
   return [w * f, h * f];
 }
 
-const thick = (b) => 0.055 + Math.min(b.pages, 1200) * 0.00025;
+const thickness = (b) => 0.055 + Math.min(b.pages, 1200) * 0.00025;
 
 /* average cover colour, darkened so the white spine title stays readable */
 function tint(img) {
@@ -136,25 +168,17 @@ function tint(img) {
   return `rgb(${r * 0.5}, ${g * 0.5}, ${b * 0.5})`;
 }
 
-/* a <span> with a class name and optional children */
-function makePart(cls, ...kids) {
-  const d = document.createElement("span");
-  d.className = cls;
-  d.append(...kids);
-  return d;
-}
-
 /* one 3D book on the shelf */
 function makeCard(b) {
   const card = document.createElement("button"),
     img = new Image();
   card.className = "card";
   card.dataset.id = b.id;
-  card.ariaLabel = `${title(b)}, ${pagesText(b)}`;
+  card.ariaLabel = `${bookTitle(b)}, ${pagesText(b)}`;
 
   /* --k is thickness, --bw and --bh are cover size */
-  const [bw, bh] = size(b);
-  card.style.setProperty("--k", thick(b));
+  const [bw, bh] = coverSize(b);
+  card.style.setProperty("--k", thickness(b));
   card.style.setProperty("--bw", bw);
   card.style.setProperty("--bh", bh);
 
@@ -164,12 +188,12 @@ function makeCard(b) {
   img.src = b.cover;
 
   card.append(
-    makePart("shade"),
-    makePart("rear"),
-    makePart("leaves"),
-    makePart("head", makePart("ribbon")),
-    makePart("spine", makePart("label", title(b))),
-    makePart("front", img),
+    part("shade"),
+    part("rear"),
+    part("leaves"),
+    part("head", part("ribbon")),
+    part("spine", part("label", bookTitle(b))),
+    part("front", img),
   );
   /* first click pulls the book out, second opens it */
   card.onclick = () => {
@@ -194,9 +218,8 @@ function showShelf() {
   if (pdf) return;
   book.hidden = $("bar").hidden = $("marksbtn").hidden = true;
   drop.hidden = books.length > 0;
-  msg.textContent = PROMPT;
   $("shelf").hidden = !books.length;
-  document.title = "Readscape | Step inside your reading space.";
+  document.title = "Readscape | Read PDFs and articles like real books";
   syncCards();
   select(active);
 }
@@ -206,7 +229,8 @@ function cardX(n, k) {
   const o = n - active;
   if (!o) return "0px";
   /* half of the pulled-out book, then every spine in between */
-  let w = (0.906 * size(books[active])[0] + 0.42 * k[active]) / 2 + k[n] / 2;
+  let w =
+    (0.906 * coverSize(books[active])[0] + 0.42 * k[active]) / 2 + k[n] / 2;
   for (let i = Math.min(n, active) + 1; i < Math.max(n, active); i++) w += k[i];
   const side = Math.sign(o);
   return `calc(var(--cw) * ${side * w} + ${side * (20 + (Math.abs(o) - 1) * 2)}px)`;
@@ -227,10 +251,10 @@ function placeCard(card, n, k) {
 function showInfo() {
   const b = books[active],
     started = b.page > 1;
-  $("name").textContent = title(b);
-  $("meta").textContent = started
-    ? `Page ${b.page} of ${b.pages}`
-    : pagesText(b);
+  $("name").textContent = bookTitle(b);
+  $("meta").textContent =
+    (started ? `Page ${b.page} of ${b.pages}` : pagesText(b)) +
+    (b.wiki ? " from Wikipedia" : "");
   $("read").textContent = started ? "Continue" : "Read";
   $("back").disabled = !active;
   $("fwd").disabled = active === books.length - 1;
@@ -240,9 +264,9 @@ function showInfo() {
 function select(i) {
   if (!books.length) return;
   const before = active;
-  active = Math.max(0, Math.min(books.length - 1, i));
+  active = clamp(i, 0, books.length - 1);
   if (active !== before) slide();
-  const k = books.map(thick);
+  const k = books.map(thickness);
   [...$("flow").children].forEach((card, n) => placeCard(card, n, k));
   showInfo();
 }
@@ -252,7 +276,7 @@ async function openBook() {
   openId = null; /* don't save pages until this book is in place */
   if (!(await load(b.file, b.page))) return;
   openId = b.id;
-  document.title = title(b) + " | Readscape";
+  document.title = bookTitle(b) + " | Readscape";
   savePage(current());
   showMark();
 }
@@ -263,23 +287,20 @@ function closeBook() {
   loadId++;
   openId = turn = drag = null;
   cache.clear();
-  clearTimeout(noteTimer);
-  $("note").classList.remove("toast");
+  setNote("");
   pdf?.destroy();
   pdf = null;
-  $("note").textContent = "";
   showShelf();
 }
 
 $("home").onclick = closeBook;
 $("read").onclick = openBook;
-$("add").onclick = () => $("file").click();
 $("back").onclick = () => select(active - 1);
 $("fwd").onclick = () => select(active + 1);
 function confirmRemove(b) {
   const box = $("confirm");
   $("confirmtext").textContent =
-    `“${title(b)}” and your saved page will be removed from this shelf.`;
+    `“${bookTitle(b)}” and your saved page will be removed from this shelf.`;
   box.returnValue = "";
   box.showModal();
   return new Promise((resolve) =>
@@ -288,22 +309,20 @@ function confirmRemove(b) {
     }),
   );
 }
-/* a click on the dimmed backdrop cancels */
-$("confirm").onclick = (e) => {
-  if (e.target === e.currentTarget) e.currentTarget.close();
-};
+/* a backdrop click cancels */
+closeOnBackdrop($("confirm"));
 $("remove").onclick = async () => {
   const b = books[active];
   if (!(await confirmRemove(b))) return;
   books.splice(books.indexOf(b), 1);
-  active = Math.max(0, Math.min(active, books.length - 1));
+  active = clamp(active, 0, books.length - 1);
   showShelf();
   try {
     await store("readwrite", (st) => st.delete(b.id));
     await deleteProgress(b.id);
-    await deleteProgress(b.id + ":marks");
+    await deleteProgress(marksKey(b.id));
   } catch {
-    $("note").textContent = "Could not remove the saved book.";
+    noteEl.textContent = "Could not remove the saved book.";
   }
 };
 
@@ -328,7 +347,8 @@ function shelfKey(e) {
 
 addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if ($("keys").open || $("confirm").open || $("marks").open) return;
+  if ($("keys").open || $("confirm").open || $("marks").open || $("adder").open)
+    return;
   if (!pdf) shelfKey(e);
   else if (e.key === "Escape" && e.target.id !== "page") stepBack();
 });
@@ -364,12 +384,6 @@ const visiblePages = () =>
   (double ? [2 * s, 2 * s + 1] : [s]).filter((n) => n >= 1 && n <= N);
 
 const marksOf = () => openBookData()?.marks || [];
-const make = (tag, props, ...kids) => {
-  const x = Object.assign(document.createElement(tag), props);
-  x.append(...kids);
-  return x;
-};
-
 /* footer button, corner button and the ribbons on the pages */
 function showMark() {
   const marks = marksOf(),
@@ -389,20 +403,19 @@ function showMark() {
 }
 function setMarks(b, marks) {
   b.marks = [...marks].sort((x, y) => x - y);
-  writeProgress(b.id + ":marks", b.marks).catch(() => {
-    $("note").textContent = "This browser could not save the bookmark.";
+  writeProgress(marksKey(b.id), b.marks).catch(() => {
+    noteEl.textContent = "This browser could not save the bookmark.";
   });
   if (b.id === openId) showMark();
 }
 function undoNote(text, undo) {
-  const note = $("note");
   const done = () => {
-    note.textContent = "";
-    note.classList.remove("toast");
+    noteEl.textContent = "";
+    noteEl.classList.remove("toast");
   };
   clearTimeout(noteTimer);
-  note.classList.add("toast");
-  note.replaceChildren(
+  noteEl.classList.add("toast");
+  noteEl.replaceChildren(
     text,
     make("button", {
       className: "btn",
@@ -433,11 +446,8 @@ async function thumb(n, holder) {
     const page = await pdf.getPage(n),
       vp = page.getViewport({
         scale: 120 / page.getViewport({ scale: 1 }).width,
-      }),
-      c = make("canvas", { width: vp.width, height: vp.height });
-    await page.render({ canvasContext: c.getContext("2d"), viewport: vp })
-      .promise;
-    holder.append(c);
+      });
+    holder.append(await pageCanvas(page, vp));
   } catch {} /* the page number still works without a picture */
 }
 /* one bookmark in the list: jump button and remove button */
@@ -518,15 +528,14 @@ $("marksbtn").onclick = () => {
   listMarks();
   $("marks").showModal();
 };
-$("marks").onclick = (e) => {
-  if (e.target === e.currentTarget) e.currentTarget.close();
-};
+closeOnBackdrop($("marks"));
 addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !pdf) return;
   if (e.key.toLowerCase() !== "l" || e.target.id === "page") return;
   if (!$("keys").open && !$("marks").open) $("marksbtn").click();
 });
 
+/* offline support */
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("sw.js").catch(() => {});
 
@@ -554,7 +563,7 @@ async function loadProgress() {
   for (const b of books) {
     const page = await readProgress(b.id);
     if (page) b.page = page;
-    b.marks = (await readProgress(b.id + ":marks")) || [];
+    b.marks = (await readProgress(marksKey(b.id))) || [];
   }
 }
 
@@ -579,3 +588,712 @@ async function measureOldBooks() {
   } catch {}
   showShelf();
 })();
+
+/* ---------- Wikipedia: lay the article out as a book (PDF), then treat it like any book ---------- */
+let wikiJob = null;
+/* bump when the article layout changes, so old copies are rebuilt */
+const WIKI_LAYOUT = 5;
+
+/* a pasted article link -> { key, name, pdf }, or null if it isn't one */
+function wikiLink(text) {
+  try {
+    const u = new URL(text.trim()),
+      host = u.hostname.replace(".m.wikipedia.org", ".wikipedia.org");
+    if (!/^[a-z-]+\.wikipedia\.org$/.test(host)) return null;
+    const raw = u.pathname.startsWith("/wiki/")
+      ? decodeURIComponent(u.pathname.slice(6))
+      : u.searchParams.get("title");
+    if (!raw) return null;
+    const slug = encodeURIComponent(raw.replace(/ /g, "_"));
+    return {
+      key: `${host}/${slug}`,
+      name: raw.replace(/_/g, " "),
+      pdf: `https://${host}/api/rest_v1/page/pdf/${slug}/a4/mobile`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/* title and source on Readscape's ink and amber, as a JPEG data URL */
+async function drawCover(name, ratio) {
+  await Promise.all([
+    document.fonts.load("500 100px SUSE", name),
+    document.fonts.load("400 40px Inter"),
+  ]).catch(() => {});
+  const c = document.createElement("canvas"),
+    W = (c.width = 1200),
+    H = (c.height = Math.round(W * ratio)),
+    x = c.getContext("2d");
+  x.fillStyle = "#12141a";
+  x.fillRect(0, 0, W, H);
+  x.strokeStyle = "#e9b87266";
+  x.lineWidth = 3;
+  x.strokeRect(60, 60, W - 120, H - 120);
+
+  /* shrink the title until it fits in five lines */
+  let size = 132,
+    lines;
+  do {
+    x.font = `500 ${size}px SUSE, system-ui, sans-serif`;
+    lines = [""];
+    for (const word of name.split(" ")) {
+      const last = lines.length - 1,
+        next = lines[last] ? `${lines[last]} ${word}` : word;
+      if (!lines[last] || x.measureText(next).width <= W - 260)
+        lines[last] = next;
+      else lines.push(word);
+    }
+    size -= 6;
+  } while (
+    size > 48 &&
+    (lines.length > 5 || lines.some((l) => x.measureText(l).width > W - 260))
+  );
+  x.fillStyle = "#f6d29a";
+  lines.forEach((l, i) =>
+    x.fillText(l, 130, H * 0.3 + i * size * 1.25, W - 260),
+  );
+
+  x.fillRect(130, H - 250, 90, 4);
+  x.fillStyle = "#c9c6bf";
+  x.font = "400 40px Inter, system-ui, sans-serif";
+  x.fillText("Source: Wikipedia", 130, H - 170);
+  return toJpeg(c);
+}
+
+/* put the cover in front of the article, the same size as its pages */
+async function withCover(blob, name) {
+  const doc = await PDFLib.PDFDocument.load(await blob.arrayBuffer()),
+    { width, height } = doc.getPage(0).getSize(),
+    image = await doc.embedJpg(await drawCover(name, height / width));
+  doc.insertPage(0, [width, height]).drawImage(image, { width, height });
+  return new Blob([await doc.save()], { type: "application/pdf" });
+}
+
+/* ---------- our own book layout: A5 pages, large serif type, chapters ---------- */
+const PW = 420,
+  PH = 595,
+  MX = 40,
+  TOP = 54,
+  BOTTOM = 52;
+const BODY = 11.5,
+  LEAD = 16.5; // raise or lower these two to change the text size
+const END =
+  /^(references|notes|citations|sources|bibliography|see also|external links|further reading|footnotes)$/i;
+
+/* article HTML -> a flat list of headings, paragraphs, list items and pictures */
+function readArticle(html, host = "en.wikipedia.org") {
+  const links = []; // linked words are marked with private-use characters
+  const d = new DOMParser().parseFromString(html, "text/html");
+  const math = []; // formulas are marked the same way, from \uf000 up
+  const tex = (e) =>
+    (
+      e.querySelector("img")?.alt ||
+      e.querySelector("math")?.getAttribute("alttext") ||
+      ""
+    )
+      .replace(/^\{\\(?:display|text)style\s*(.*)\}$/s, "$1")
+      .trim();
+  /* swap each formula for one mark; headings get its plain source instead */
+  const markMath = (root, asText) =>
+    root.querySelectorAll(".mwe-math-element").forEach((e) => {
+      const img = e.querySelector("img"),
+        css = img?.getAttribute("style") || "",
+        ex = (re) => parseFloat(css.match(re)?.[1]) || 0,
+        w = ex(/(?:^|;)\s*width:\s*([\d.]+)ex/),
+        h = ex(/(?:^|;)\s*height:\s*([\d.]+)ex/);
+      if (asText || !w || !h || math.length > 2000)
+        return e.replaceWith(tex(e));
+      const depth = -ex(/vertical-align:\s*(-[\d.]+)ex/);
+      math.push({ src: img.getAttribute("src"), tex: tex(e), w, h, depth });
+      e.replaceWith(String.fromCharCode(0xf000 + math.length - 1));
+    });
+  const lead = d.querySelector(".infobox img");
+  d.querySelectorAll(
+    "style,script,sup.reference,.mw-editsection,.navbox,.metadata,.hatnote,.reflist,.gallery,.mw-empty-elt,.noprint,#toc,.toc,[role=navigation],.sidebar,.sistersitebox",
+  ).forEach((el) => el.remove());
+
+  const picture = (img, caption) => {
+    if (!img || Number(img.getAttribute("width")) < 120) return null;
+    const set = img.getAttribute("srcset"),
+      src = set
+        ? set.split(",").pop().trim().split(" ")[0]
+        : img.getAttribute("src");
+    return (
+      src && {
+        type: "img",
+        src: new URL(src, "https://en.wikipedia.org").href,
+        caption,
+      }
+    );
+  };
+  const blocks = [];
+  if (lead) blocks.push(picture(lead, ""));
+
+  let skip = false;
+  for (const el of d.querySelectorAll("h2,h3,h4,p,li,dd,blockquote,figure")) {
+    if (
+      el.closest("table") ||
+      el.parentElement.closest("li,dd,blockquote,figure")
+    )
+      continue;
+    const tag = el.tagName.toLowerCase(),
+      copy = el.cloneNode(true);
+    copy.querySelectorAll("ul,ol").forEach((x) => x.remove());
+    if (!/^h\d$/.test(tag) && tag !== "figure")
+      for (const a of copy.querySelectorAll('a[href^="/wiki/"]:not(.new)')) {
+        const href = a.getAttribute("href");
+        if (/^\/wiki\/(File|Help|Special):/.test(href) || links.length > 3800)
+          continue;
+        const mark = String.fromCharCode(0xe100 + links.length);
+        links.push(new URL(href, `https://${host}`).href);
+        a.textContent = mark + a.textContent + "\ue000";
+      }
+    markMath(copy, /^h\d$/.test(tag) || tag === "figure");
+    const text = copy.textContent.replace(/\s+/g, " ").trim();
+    if (tag === "h2") skip = END.test(text);
+    if (skip) continue;
+    if (tag === "figure") {
+      const cap = copy.querySelector("figcaption");
+      blocks.push(
+        picture(
+          el.querySelector("img:not([class*=mwe-math])"),
+          cap?.textContent.trim() || "",
+        ),
+      );
+    } else if (text) blocks.push({ type: tag, text });
+  }
+  /* drop empty entries and headings with nothing under them */
+  const level = (b) => (b && /^h\d$/.test(b.type) ? +b.type[1] : 9);
+  const kept = [];
+  for (const b of blocks.filter(Boolean).reverse())
+    if (level(b) === 9 || (kept[0] && level(kept[0]) > level(b)))
+      kept.unshift(b);
+  kept.links = links;
+  kept.math = math;
+  return kept;
+}
+
+/* a cancelled job must stop; other picture or formula failures are skipped */
+const rethrowAbort = (err) => {
+  if (err.name === "AbortError") throw err;
+};
+
+/* typeset the blocks from readArticle into an A5 PDF */
+async function layoutBook(name, blocks, cover, loadImage, loadMath) {
+  const { PDFDocument, StandardFonts, PDFHexString, rgb, setWordSpacing } =
+    PDFLib;
+  const doc = await PDFDocument.create(),
+    font = await doc.embedFont(StandardFonts.TimesRoman),
+    bold = await doc.embedFont(StandardFonts.TimesRomanBold),
+    italic = await doc.embedFont(StandardFonts.TimesRomanItalic),
+    known = new Set(font.getCharacterSet()),
+    ink = rgb(0.09, 0.08, 0.07),
+    grey = rgb(0.42, 0.4, 0.38),
+    COLUMN = PW - MX * 2;
+
+  /* the built-in font only has Latin letters: strip accents it lacks, drop other scripts */
+  let total = 0,
+    lost = 0;
+  const clean = (s) => {
+    let out = "";
+    for (const ch of s) {
+      if (/[\ue000-\uf8ff]/.test(ch)) {
+        out += ch;
+        continue;
+      }
+      total++;
+      if (known.has(ch.codePointAt(0))) {
+        out += ch;
+        continue;
+      }
+      const plain = [...ch.normalize("NFKD")]
+        .filter((c) => known.has(c.codePointAt(0)))
+        .join("");
+      if (plain) out += plain;
+      else if (/\p{L}/u.test(ch)) lost++;
+    }
+    return out
+      .replace(/\(\s*(?:[A-Za-z ]+:)?\s*[;,]?\s*\)/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+
+  const strip = (s) => s.replace(/[\ue000-\uf8ff]/g, ""),
+    MATH = /[\uf000-\uf8ff]/g;
+
+  /* fetch formulas a few at a time; one that fails is printed as its source */
+  const math = blocks.math || [];
+  for (let i = 0; i < math.length; i += 4)
+    await Promise.all(
+      math.slice(i, i + 4).map(async (m) => {
+        try {
+          m.image = await doc.embedPng(await loadMath(m));
+        } catch (err) {
+          rethrowAbort(err);
+        }
+      }),
+    );
+
+  const mathFor = (mark) => math[mark.charCodeAt(0) - 0xf000];
+
+  /* a formula's size beside text of this size (1ex is about 0.45 of it) */
+  const formulaBox = (ch, size, width = COLUMN - 34) => {
+    const m = mathFor(ch),
+      k = Math.min(size * 0.45, width / m.w, (PH - TOP - BOTTOM - 40) / m.h);
+    return { image: m.image, w: m.w * k, h: m.h * k, d: m.depth * k };
+  };
+  const wide = (s, f, size) =>
+    f.widthOfTextAtSize(strip(s), size) +
+    (s.match(MATH) || []).reduce((sum, ch) => sum + formulaBox(ch, size).w, 0);
+
+  const wrap = (text, f, size, width, indent = 0) => {
+    const lines = [];
+    let line = "";
+    const room = () => width - (lines.length ? 0 : indent);
+    for (let word of text.split(" ")) {
+      const next = line ? `${line} ${word}` : word;
+      if (wide(next, f, size) <= room()) {
+        line = next;
+        continue;
+      }
+      if (line) lines.push(line);
+      /* cut a word that is wider than the page, such as a web address */
+      while (wide(word, f, size) > width && word.length > 1) {
+        let n = word.length - 1;
+        while (n > 1 && wide(word.slice(0, n), f, size) > width) n--;
+        lines.push(word.slice(0, n));
+        word = word.slice(n);
+      }
+      line = word;
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+
+  if (cover) {
+    const image = await doc.embedJpg(cover);
+    doc
+      .addPage([PW, PH])
+      .drawImage(image, { x: 0, y: 0, width: PW, height: PH });
+  }
+
+  /* keep blank pages for the contents, filled in once page numbers are known */
+  const chapters =
+    blocks.filter((b) => b.type === "h2" || b.type === "h3").length + 1;
+  const PER = 22;
+  const contents = Array.from({ length: Math.ceil(chapters / PER) }, () =>
+    doc.addPage([PW, PH]),
+  );
+  const toc = [];
+
+  let page, y;
+  const newPage = () => {
+    page = doc.addPage([PW, PH]);
+    y = PH - TOP;
+  };
+  const ensureSpace = (h) => {
+    if (y - h < BOTTOM) newPage();
+  };
+  const drawText = (text, x, f, size, color = ink) =>
+    page.drawText(strip(text), { x, y: y - size, font: f, size, color });
+
+  const addLink = (url, rect) => {
+    const hex = [...url]
+      .map((c) => c.charCodeAt(0).toString(16).padStart(2, "0"))
+      .join("");
+    page.node.addAnnot(
+      doc.context.register(
+        doc.context.obj({
+          Type: "Annot",
+          Subtype: "Link",
+          Rect: rect,
+          Border: [0, 0, 0],
+          A: { Type: "Action", S: "URI", URI: PDFHexString.of(hex) },
+        }),
+      ),
+    );
+  };
+
+  /* justified paragraph; the last line stays ragged */
+  const paragraph = (
+    text,
+    {
+      f = font,
+      size = BODY,
+      lead = LEAD,
+      left = 0,
+      indent = 0,
+      bullet,
+      color,
+    } = {},
+  ) => {
+    text = text.replace(MATH, (ch) => {
+      const m = mathFor(ch);
+      return m.image ? ch : clean(m.tex);
+    });
+    const lines = wrap(text, f, size, COLUMN - left, indent);
+    let url = null; // a link can run over onto the next line
+    lines.forEach((line, i) => {
+      /* a tall formula, such as a fraction, needs a taller line */
+      const boxes = (line.match(MATH) || []).map((ch) => formulaBox(ch, size)),
+        above = Math.max(0, ...boxes.map((b) => b.h - b.d - size)),
+        below = Math.max(0, ...boxes.map((b) => b.d - (lead - size)));
+      ensureSpace(above + lead + below);
+      y -= above;
+      const x = MX + left + (i ? 0 : indent),
+        gaps = line.split(" ").length - 1,
+        extra =
+          gaps && i < lines.length - 1
+            ? (COLUMN - left - (i ? 0 : indent) - wide(line, f, size)) / gaps
+            : 0;
+      if (bullet && !i) drawText("•", MX + left - 10, f, size);
+      const spacing = extra < size * 0.6 ? extra : 0;
+      page.pushOperators(setWordSpacing(spacing));
+      const at = (end) => {
+        const before = line.slice(0, end);
+        return (
+          x +
+          wide(before, f, size) +
+          (strip(before).split(" ").length - 1) * spacing
+        );
+      };
+      /* text and formulas, one stretch at a time */
+      let pos = 0;
+      for (const part of line.split(/([\uf000-\uf8ff])/)) {
+        if (/^[\uf000-\uf8ff]$/.test(part)) {
+          const b = formulaBox(part, size);
+          page.drawImage(b.image, {
+            x: at(pos),
+            y: y - size - b.d,
+            width: b.w,
+            height: b.h,
+          });
+        } else if (part) drawText(part, at(pos), f, size, color);
+        pos += part.length;
+      }
+      page.pushOperators(setWordSpacing(0));
+      /* lay a clickable area over every linked stretch of this line */
+      let from = 0;
+      const area = (end) => {
+        const a = at(from),
+          b = at(end);
+        if (url && b > a) addLink(url, [a, y - size - 2, b, y]);
+      };
+      [...line].forEach((ch, k) => {
+        const code = ch.charCodeAt(0);
+        if (code === 0xe000) {
+          area(k);
+          url = null;
+        } else if (code >= 0xe100 && code < 0xf000) {
+          url = blocks.links[code - 0xe100];
+          from = k;
+        }
+      });
+      area(line.length);
+      from = 0;
+      y -= lead + below;
+    });
+  };
+
+  const heading = (text, size, before, after) => {
+    const lines = wrap(text, bold, size, COLUMN);
+    /* never leave a heading alone at the foot of a page */
+    ensureSpace(before + lines.length * size * 1.25 + after + LEAD * 2);
+    if (y < PH - TOP) y -= before;
+    for (const line of lines) {
+      drawText(line, MX, bold, size);
+      y -= size * 1.25;
+    }
+    y -= after;
+  };
+
+  const chapter = (title) => {
+    /* a new chapter starts a new page unless this one is still mostly empty */
+    if (!page || y < PH * 0.6) newPage();
+    else y -= 26;
+    toc.push({ title: strip(title), page: doc.getPageCount() });
+    heading(title, 19, 0, 12);
+  };
+
+  chapter(clean(name));
+  let fresh = true;
+  for (const b of blocks) {
+    if (b.type === "img") {
+      try {
+        const { data, width, height } = await loadImage(b.src);
+        const image = await doc.embedJpg(data);
+        const k = Math.min(COLUMN / width, 240 / height);
+        const cap = b.caption
+          ? wrap(clean(b.caption), italic, 9, COLUMN).slice(0, 4)
+          : [];
+        ensureSpace(height * k + cap.length * 12 + 16);
+        page.drawImage(image, {
+          x: (PW - width * k) / 2,
+          y: y - height * k,
+          width: width * k,
+          height: height * k,
+        });
+        y -= height * k + 6;
+        for (const line of cap) {
+          drawText(line, MX, italic, 9, grey);
+          y -= 12;
+        }
+        y -= 10;
+      } catch (err) {
+        rethrowAbort(err);
+      } // skip a picture that fails
+      continue;
+    }
+    const text = clean(b.text);
+    if (!text) continue;
+    if (b.type === "h2") chapter(text);
+    else if (b.type === "h3") {
+      heading(text, 14, 10, 6);
+      toc.push({ title: strip(text), page: doc.getPageCount(), sub: true });
+    } else if (b.type === "h4") heading(text, BODY, 8, 4);
+    else if (b.type === "li") {
+      paragraph(text, { left: 16, bullet: true });
+      y -= 3;
+    } else if (b.type === "blockquote" || b.type === "dd") {
+      paragraph(text, { f: italic, left: 18 });
+      y -= 8;
+    } else paragraph(text, { indent: fresh ? 0 : 16 });
+    fresh = b.type !== "p";
+  }
+  if (total && lost / total > 0.1) throw new Error("fallback"); // mostly a non-Latin article
+
+  contents.forEach((p, i) => {
+    page = p;
+    y = PH - TOP;
+    heading(i ? " " : "Contents", 19, 0, 14);
+    for (const item of toc.slice(i * PER, (i + 1) * PER)) {
+      /* subtopics sit indented and lighter under their topic */
+      const f = item.sub ? font : bold,
+        size = item.sub ? 10.5 : BODY,
+        x = MX + (item.sub ? 16 : 0),
+        room = PW - MX - 30 - x;
+      let title = item.title;
+      if (f.widthOfTextAtSize(title, size) > room) {
+        while (f.widthOfTextAtSize(title + "…", size) > room)
+          title = title.slice(0, -1);
+        title += "…";
+      }
+      const n = String(item.page);
+      drawText(title, x, f, size, item.sub ? grey : ink);
+      drawText(n, PW - MX - font.widthOfTextAtSize(n, size), font, size, grey);
+      y -= item.sub ? 17 : 20;
+    }
+  });
+
+  /* running title and page numbers */
+  const running = strip(wrap(clean(name), italic, 8.5, COLUMN)[0] || "");
+  doc.getPages().forEach((p, i) => {
+    if (i < (cover ? 1 : 0) + contents.length) return;
+    p.drawText(running, {
+      x: (PW - italic.widthOfTextAtSize(running, 8.5)) / 2,
+      y: PH - 32,
+      size: 8.5,
+      font: italic,
+      color: grey,
+    });
+    const n = String(i + 1);
+    p.drawText(n, {
+      x: (PW - font.widthOfTextAtSize(n, 9)) / 2,
+      y: 28,
+      size: 9,
+      font,
+      color: grey,
+    });
+  });
+  return new Blob([await doc.save()], { type: "application/pdf" });
+}
+
+/* a Wikimedia picture, re-encoded as JPEG so pdf-lib can embed it */
+async function loadPicture(src, signal) {
+  const res = await fetch(src, { signal });
+  if (!res.ok) throw new Error(res.status);
+  const bitmap = await createImageBitmap(await res.blob()),
+    c = document.createElement("canvas");
+  c.width = bitmap.width;
+  c.height = bitmap.height;
+  const x = c.getContext("2d");
+  x.fillStyle = "#fff";
+  x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(bitmap, 0, 0);
+  return { data: toJpeg(c, 0.85), width: c.width, height: c.height };
+}
+
+/* a formula's SVG drawn large, so it stays sharp when zoomed */
+async function loadFormula({ src, w, h }, signal) {
+  const res = await fetchTwice(src, { signal });
+  const url = URL.createObjectURL(await res.blob());
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(32, 2400 / w),
+      c = document.createElement("canvas");
+    c.width = Math.ceil(w * k);
+    c.height = Math.ceil(h * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/png");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/* one more try after a dropped connection or a busy server */
+async function fetchTwice(url, options) {
+  try {
+    const res = await fetch(url, options);
+    if (res.ok) return res;
+    if (res.status !== 429 && res.status < 500) throw new Error(res.status);
+  } catch (err) {
+    if (options.signal?.aborted || !(err instanceof TypeError)) throw err;
+  }
+  await new Promise((done) => setTimeout(done, 1500));
+  const res = await fetch(url, options);
+  if (!res.ok) throw new Error(res.status);
+  return res;
+}
+
+async function makeArticleBook(link, signal) {
+  const [host, slug] = link.key.split("/");
+  const res = await fetchTwice(
+    `https://${host}/w/api.php?action=parse&page=${slug}&prop=text|displaytitle&redirects=1&format=json&formatversion=2&origin=*`,
+    { signal },
+  );
+  const json = await res.json();
+  if (json.error) throw new Error("404");
+  const name = json.parse.title;
+  const cover = await drawCover(name, PH / PW).catch(() => null);
+  return layoutBook(
+    name,
+    readArticle(json.parse.text, host),
+    cover,
+    (src) => loadPicture(src, signal),
+    (m) => loadFormula(m, signal),
+  );
+}
+
+async function addWiki(e) {
+  e.preventDefault();
+  const link = wikiLink($("wikiurl").value);
+  if (!link) return say("That isn’t a Wikipedia article link.", true);
+
+  const have = books.findIndex(
+    (b) => b.wiki === link.key && b.wikiV === WIKI_LAYOUT,
+  );
+  if (have >= 0) {
+    $("adder").close();
+    if (pdf) closeBook();
+    return select(have);
+  }
+
+  const job = (wikiJob = new AbortController());
+  setBusy(true);
+  say("Binding your pages. Long articles can take a minute.");
+  try {
+    let data;
+    try {
+      data = await makeArticleBook(link, job.signal);
+    } catch (err) {
+      if (job.signal.aborted || err.message === "404") throw err;
+      console.warn("Own layout failed:", err);
+      /* formulas, non-Latin text or a failed request: use Wikipedia's own PDF */
+      const res = await fetch(link.pdf, { signal: job.signal });
+      if (!res.ok) throw new Error(res.status);
+      const article = await res.blob();
+      /* if the cover fails, still add the article */
+      data = await withCover(article, link.name).catch(() => article);
+    }
+    const file = new File([data], `${link.name}.pdf`, {
+      type: "application/pdf",
+    });
+    if (job.signal.aborted) return;
+    $("adder").close();
+    await addFiles([file]);
+    const b = books.find(
+      (x) => x.name === file.name && x.file.size === file.size,
+    );
+    if (b) {
+      b.wiki = link.key;
+      b.wikiV = WIKI_LAYOUT;
+      await save(b);
+      if (!pdf) select(active);
+    }
+  } catch (err) {
+    if (job.signal.aborted) return;
+    say(
+      err.message === "404"
+        ? "Article not found. Check the link."
+        : "Couldn’t add it. Check your connection, or download the PDF from Wikipedia and add that.",
+      true,
+    );
+  } finally {
+    if (wikiJob === job) setBusy(false);
+  }
+}
+
+/* ---------- add a source: one dialog, two ways in ---------- */
+/* show the two options, or the Wikipedia form */
+function showStep(wiki) {
+  $("choose").hidden = wiki;
+  $("wikiform").hidden = !wiki;
+  $("adder").setAttribute("aria-labelledby", wiki ? "wikihead" : "addhead");
+  $(wiki ? "wikiurl" : "pickpdf").focus();
+}
+const WIKI_HINT = "Paste the link to any article.";
+/* the line under the link field: the hint, progress or an error */
+function say(text, error = false) {
+  $("wikimsg").textContent = text || WIKI_HINT;
+  $("wikimsg").classList.toggle("error", error);
+  $("wikiurl").setAttribute("aria-invalid", error);
+}
+function setBusy(busy) {
+  $("wikigo").disabled = busy;
+  $("wikigo").textContent = busy ? "Adding…" : "Add to shelf";
+}
+$("wikiurl").oninput = () => {
+  if ($("wikimsg").classList.contains("error")) say("");
+};
+/* cancel any article being made and clear the form */
+function resetWiki() {
+  wikiJob?.abort();
+  $("wikiform").reset();
+  say("");
+  setBusy(false);
+}
+function openAdder() {
+  if ($("adder").open) return;
+  resetWiki();
+  $("adder").showModal();
+  showStep(false);
+}
+$("add").onclick = openAdder;
+drop.onclick = openAdder;
+$("pickpdf").onclick = () => {
+  $("adder").close();
+  $("file").click();
+};
+$("pickwiki").onclick = () => showStep(true);
+$("wikiback").onclick = () => {
+  resetWiki();
+  showStep(false);
+};
+$("addclose").onclick = $("wikiclose").onclick = () => $("adder").close();
+/* a click on the dimmed backdrop closes it */
+$("adder").onclick = (e) => {
+  if (e.target !== e.currentTarget) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  if (
+    e.clientX < r.left ||
+    e.clientX > r.right ||
+    e.clientY < r.top ||
+    e.clientY > r.bottom
+  )
+    e.currentTarget.close();
+};
+$("wikiform").onsubmit = addWiki;
+$("adder").onclose = () => wikiJob?.abort();

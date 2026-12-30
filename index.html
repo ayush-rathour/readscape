@@ -6,22 +6,25 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Readscape | Step inside your reading space.</title>
+    <title>Readscape | Read PDFs and articles like real books</title>
     <meta
       name="description"
-      content="Read any PDF like a real book. Turn pages, save bookmarks and keep your shelf on your own device."
+      content="Turn PDFs and Wikipedia articles into books. Flip pages, save bookmarks and keep your shelf on your own device."
     />
     <meta name="author" content="AR.dev" />
     <meta name="theme-color" content="#12141a" />
+    <!-- Link previews -->
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Readscape" />
     <meta
       property="og:description"
-      content="Read any PDF like a real book, right on your device."
+      content="Read PDFs and Wikipedia articles like real books."
     />
+    <!-- Icons and installable app -->
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icon-192.png" />
     <link rel="manifest" href="manifest.webmanifest" />
+    <!-- crossorigin lets the service worker cache the font stylesheet -->
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=SUSE:wght@500&display=swap"
@@ -30,6 +33,7 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
+    <!-- Wordmark and status message -->
     <header id="brand">
       <p class="wordmark">Readscape</p>
       <p class="credit">
@@ -40,8 +44,10 @@
       </p>
     </header>
     <span id="note" role="status"></span>
+    <!-- Desk: shows the empty state, the shelf or the open book -->
     <main id="desk">
-      <label id="drop" title="Choose a PDF (O)" hidden>
+      <!-- Empty state, shown when there are no books -->
+      <div id="drop" title="Add a source (O)" hidden>
         <span class="stage" aria-hidden="true">
           <span class="tome">
             <span class="tome-cover">
@@ -49,29 +55,24 @@
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                 <path d="m17 8-5-5-5 5M12 3v12" />
               </svg>
-              <span>Your PDF</span>
+              <span>Your read</span>
             </span>
           </span>
         </span>
-        <span class="hello">Read your PDF like a real book</span>
+        <span class="hello">Read PDFs and articles like real books</span>
         <span class="lede"
-          >Drop a file anywhere, or choose one. It stays on your device.</span
+          >Upload a PDF or paste a Wikipedia link. Your shelf stays on your
+          device.</span
         >
-        <span class="btn primary" aria-hidden="true">Choose a PDF</span>
+        <button type="button" class="btn primary">Add a source</button>
         <span id="msg" role="status"></span>
         <span class="steps">
-          <span><span>Its first page becomes the book's cover.</span></span>
+          <span><span>Every book gets its own cover.</span></span>
           <span><span>Drag a corner, tap a page or use arrow keys.</span></span>
           <span><span>Come back any time. Your page is saved.</span></span>
         </span>
-        <input
-          id="file"
-          type="file"
-          accept="application/pdf"
-          multiple
-          aria-label="Choose a PDF"
-        />
-      </label>
+      </div>
+      <!-- Book carousel; cards are added to #flow by library.js -->
       <section id="shelf" aria-label="Your books" hidden>
         <div id="flow"></div>
         <div id="info" aria-live="polite">
@@ -115,8 +116,8 @@
           <button
             id="add"
             class="btn round"
-            aria-label="Add PDFs"
-            title="Add PDFs"
+            aria-label="Add source"
+            title="Add source (O)"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
@@ -124,8 +125,10 @@
           </button>
         </div>
       </section>
+      <!-- Open book; pages are built by script.js -->
       <div id="book" hidden></div>
     </main>
+    <!-- Reading toolbar -->
     <footer id="bar" hidden>
       <button
         id="home"
@@ -143,7 +146,7 @@
         aria-label="Previous page"
         title="Previous page"
       >
-        <svg class="" viewBox="0 0 24 24" aria-hidden="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="m15 18-6-6 6-6" />
         </svg>
       </button>
@@ -164,7 +167,7 @@
         aria-label="Next page"
         title="Next page"
       >
-        <svg class="" viewBox="0 0 24 24" aria-hidden="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="m9 18 6-6-6-6" />
         </svg>
       </button>
@@ -199,7 +202,7 @@
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
-            d="M8 4c2.500 0 4 1 4 3v10c0 2-1.500 3-4 3M16 4c-2.500 0-4 1-4 3v10c0 2 1.500 3 4 3M9.500 12h5"
+            d="M8 4c2.5 0 4 1 4 3v10c0 2-1.5 3-4 3M16 4c-2.5 0-4 1-4 3v10c0 2 1.5 3 4 3M9.5 12h5"
           />
         </svg>
       </button>
@@ -227,10 +230,12 @@
         </svg>
       </button>
     </footer>
+    <!-- Menu for selected text (text mode) -->
     <div id="selmenu" role="toolbar" aria-label="Selected text" hidden>
       <button id="selcopy" class="btn">Copy</button>
       <button id="selsearch" class="btn">Search web</button>
     </div>
+    <!-- Floating settings and bookmarks buttons -->
     <button
       id="setbtn"
       class="btn round"
@@ -244,6 +249,7 @@
     <button id="marksbtn" class="btn" title="All bookmarks (L)" hidden>
       Bookmarks <span id="markcount"></span>
     </button>
+    <!-- Bookmarks list -->
     <dialog id="marks" aria-labelledby="markshead">
       <header>
         <div>
@@ -260,6 +266,7 @@
       </header>
       <ul id="marklist"></ul>
     </dialog>
+    <!-- Remove-book confirmation -->
     <dialog
       id="confirm"
       aria-labelledby="confirmhead"
@@ -272,6 +279,85 @@
         <button class="btn danger" value="remove">Remove book</button>
       </form>
     </dialog>
+    <!-- Add a source: hidden file picker, then a two-step dialog -->
+    <input id="file" type="file" accept="application/pdf" multiple hidden />
+    <dialog id="adder" aria-labelledby="addhead">
+      <div id="choose">
+        <header>
+          <h2 id="addhead">Add to your shelf</h2>
+          <button
+            type="button"
+            class="btn round"
+            id="addclose"
+            aria-label="Close"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </header>
+        <div class="options">
+          <button type="button" class="option" id="pickpdf">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5v5h5"
+              />
+            </svg>
+            <b>PDF</b>
+            <small>From your device</small>
+          </button>
+          <button type="button" class="option" id="pickwiki">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"
+              />
+            </svg>
+            <b>Wikipedia</b>
+            <small>From a link</small>
+          </button>
+        </div>
+        <p class="hint">
+          Your shelf stays on this device.
+        </p>
+      </div>
+      <form id="wikiform" hidden>
+        <header>
+          <button
+            type="button"
+            class="btn round"
+            id="wikiback"
+            aria-label="Back"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m15 5-7 7 7 7" />
+            </svg>
+          </button>
+          <h2 id="wikihead">Wikipedia article</h2>
+          <button
+            type="button"
+            class="btn round"
+            id="wikiclose"
+            aria-label="Close"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </header>
+        <input
+          id="wikiurl"
+          type="url"
+          required
+          autocomplete="off"
+          aria-label="Article link"
+          aria-describedby="wikimsg"
+          placeholder="https://en.wikipedia.org/wiki/Taj_Mahal"
+        />
+        <p id="wikimsg" class="hint" role="status"></p>
+        <button class="btn primary" id="wikigo">Add to shelf</button>
+      </form>
+    </dialog>
+    <!-- Settings. ".reading" parts show only in a book, ".shelf" only on the shelf -->
     <dialog id="keys" aria-label="Settings">
       <div class="item reading">
         <button class="btn" data-sub="sub-theme" aria-expanded="false">
@@ -388,7 +474,7 @@
                   <dd><kbd>Delete</kbd></dd>
                 </div>
                 <div>
-                  <dt>Add PDFs</dt>
+                  <dt>Add source</dt>
                   <dd><kbd>O</kbd></dd>
                 </div>
               </dl>
@@ -418,7 +504,9 @@
         </div>
       </div>
     </dialog>
+    <!-- PDF libraries first; library.js depends on script.js -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
     <script src="script.js"></script>
     <script src="library.js"></script>
   </body>

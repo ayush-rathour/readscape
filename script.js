@@ -1,3 +1,7 @@
+/*
+  Readscape reader: PDF loading, page layout, page turning, zoom, input,
+  text and links, sound. Loaded before library.js, which shares these globals.
+*/
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 /* without these, non-embedded and Asian fonts can render wrong or go missing */
@@ -13,11 +17,13 @@ const openPdf = (data) =>
 /* largest canvas that iPhones and iPads will draw */
 const MAX_PIXELS = 16777216;
 const $ = (id) => document.getElementById(id);
-const book = $("book"),
+const noteEl = $("note"), // status and toast line
+  book = $("book"),
   desk = $("desk"),
   msg = $("msg"),
   drop = $("drop");
-const PROMPT = "Or drop it anywhere here. It stays on your device.";
+/* library.js restores this; empty because the welcome text already says it */
+const PROMPT = "";
 msg.textContent = PROMPT;
 let pdf,
   N = 0,
@@ -30,7 +36,8 @@ let pdf,
   drag = null,
   muted = false,
   audio;
-const cache = new Map();
+const cache = new Map(); // page number -> promise of its canvas
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const el = (cls, parent) => {
   const d = document.createElement("div");
   d.className = cls;
@@ -38,11 +45,11 @@ const el = (cls, parent) => {
   return d;
 };
 
-/* ---------- loading ---------- */
+/* ---------- loading and rendering ---------- */
 let loadId = 0;
 async function load(file, start) {
   const id = ++loadId;
-  $("note").textContent = "Opening your book…";
+  noteEl.textContent = "Opening your book…";
   try {
     const doc = await openPdf(await file.arrayBuffer());
     const v = (await doc.getPage(1)).getViewport({ scale: 1 });
@@ -53,7 +60,7 @@ async function load(file, start) {
     ratio = v.width / v.height;
     s = 0;
     double = undefined;
-    $("note").textContent = "";
+    noteEl.textContent = "";
     $("shelf").hidden = drop.hidden = true;
     book.hidden = $("bar").hidden = false;
     layout();
@@ -61,7 +68,7 @@ async function load(file, start) {
     return true;
   } catch (e) {
     if (id === loadId)
-      $("note").textContent =
+      noteEl.textContent =
         e.name === "PasswordException"
           ? "This PDF is password protected. Choose an unlocked copy."
           : "That file could not be opened. Choose a different PDF.";
@@ -96,15 +103,14 @@ async function raster(doc, n, zoom = 1) {
     .promise;
   return c;
 }
+const isHardCover = (n) => n === 1 || (double && n === N && N % 2 === 0);
+
 /* n = 0 is blank paper; outside the book shows nothing */
 function fill(page, n) {
   page.dataset.n = n;
   /* left = bound on its right edge (a lone page's blank back is mirrored) */
   page.classList.toggle("left", double ? n % 2 === 0 : n === 0);
-  page.classList.toggle(
-    "cover",
-    N > 1 && (n === 1 || (double && n === N && N % 2 === 0)),
-  );
+  page.classList.toggle("cover", N > 1 && isHardCover(n));
   page.classList.toggle("solo", N === 1);
   page.replaceChildren();
   page.style.visibility = n < 0 || n > N ? "hidden" : "";
@@ -119,10 +125,12 @@ function fill(page, n) {
 /* ---------- layout ---------- */
 function layout() {
   if (!pdf) return;
-  const page =
-    desk.clientHeight > 0
-      ? ((turn = null), (drag = null), cache.clear(), current())
-      : 1;
+  let page = 1;
+  if (desk.clientHeight > 0) {
+    turn = drag = null;
+    cache.clear();
+    page = current();
+  }
   const aw = desk.clientWidth - 52, // room for the page edges
     ah = desk.clientHeight - 16;
   const one = Math.min(aw, ah * ratio),
@@ -199,7 +207,7 @@ function draw() {
 /* everything to update once the pages are at rest */
 function settle() {
   book.style.transform = `translateX(${centre(s)}px)`;
-  if (textMode) showText();
+  showText(); // links always, selectable text only in text mode
   $("page").value = current();
   $("page").max = N;
   $("total").textContent = N;
@@ -237,7 +245,7 @@ function edges() {
 }
 
 /* ---------- the turning sheet ---------- */
-function build(R) {
+function build(rightX) {
   const { dir } = turn,
     mirror = double && dir < 0;
   let front,
@@ -251,15 +259,14 @@ function build(R) {
     back = 2 * s - 1;
   }
   const box = el("box", book);
-  box.style.left = (mirror ? 0 : R) + "px";
+  box.style.left = (mirror ? 0 : rightX) + "px";
   const f = el("face", box);
   fill(el("page", f), front);
   const under = el("clip", box);
   const b = el("face", box);
   fill(el("page", b), back);
   const over = el("clip", box);
-  const hard = (n) => n === 1 || (double && n === N && N % 2 === 0);
-  turn.rigid = hard(front) || hard(back);
+  turn.rigid = isHardCover(front) || isHardCover(back);
   turn.parts = {
     box,
     f,
@@ -304,10 +311,12 @@ const clip = (pts, flip) =>
     ? `polygon(${pts.map((p) => `${flip ? W - p.x : p.x}px ${p.y}px`).join()})`
     : "polygon(0 0,0 0,0 0)";
 
+/* how far the sheet has turned, from 0 to PI */
+const turnAngle = () => Math.acos(clamp(turn.P.x / W, -1, 1));
+
 /* draw one frame of the turning sheet */
 function paint() {
-  /* phi: how far the sheet has turned, from 0 to PI */
-  const phi = Math.acos(Math.max(-1, Math.min(1, turn.P.x / W)));
+  const phi = turnAngle();
   if (double) slideBook(phi);
   if (turn.rigid) paintCover(phi);
   else paintPaper();
@@ -408,7 +417,7 @@ function begin(dir, y) {
 }
 function release(speed) {
   const t = turn;
-  let phi = Math.acos(Math.max(-1, Math.min(1, t.P.x / W))),
+  let phi = turnAngle(),
     v = speed,
     off = t.P.y - t.g,
     then = performance.now();
@@ -465,7 +474,6 @@ function resetZoom() {
   clearTimeout(sharpTimer);
   desk.classList.remove("zoomed");
 }
-const shift = () => centre(s);
 /* keeps the point (x, y) of the screen still while zooming */
 function zoomTo(next, x, y) {
   if (!pdf || turn) return;
@@ -473,10 +481,10 @@ function zoomTo(next, x, y) {
     cx = r.left + r.width / 2,
     cy = r.top + r.height / 2,
     old = z;
-  z = Math.max(1, Math.min(MAX_ZOOM, next));
+  z = clamp(next, 1, MAX_ZOOM);
   if (z < 1.02) z = 1;
   const k = z / old;
-  panX += ((x ?? cx) - (cx - old * shift())) * (1 - k);
+  panX += ((x ?? cx) - (cx - old * centre(s))) * (1 - k);
   panY += ((y ?? cy) - cy) * (1 - k);
   applyZoom();
   if (z !== old) {
@@ -486,12 +494,11 @@ function zoomTo(next, x, y) {
 }
 function applyZoom() {
   const spare = (size, room) => Math.max(0, (size * z - room) / 2),
-    clamp = (v, m) => Math.max(-m, Math.min(m, v)),
-    off = z * shift(),
+    off = z * centre(s),
     mx = spare(double ? 2 * W : W, desk.clientWidth),
     my = spare(H, desk.clientHeight);
-  panX = z === 1 ? 0 : clamp(panX + off, mx) - off;
-  panY = z === 1 ? 0 : clamp(panY, my);
+  panX = z === 1 ? 0 : clamp(panX + off, -mx, mx) - off;
+  panY = z === 1 ? 0 : clamp(panY, -my, my);
   book.style.scale = z;
   book.style.translate = `${panX}px ${panY}px`;
   desk.classList.toggle("zoomed", z > 1);
@@ -523,7 +530,7 @@ desk.addEventListener(
     if (e.ctrlKey) {
       /* trackpad pinch, or Ctrl + scroll */
       e.preventDefault();
-      const d = Math.max(-50, Math.min(50, e.deltaY));
+      const d = clamp(e.deltaY, -50, 50);
       zoomTo(z * Math.exp(-d / 100), e.clientX, e.clientY);
     } else if (z > 1) {
       e.preventDefault();
@@ -541,7 +548,11 @@ const point = (e) => {
   return { x: e.clientX - r.left, y: e.clientY - r.top };
 };
 const touches = new Map();
-let tap = null;
+let tap = null; // a single tap waiting to see if a second one follows
+function stopTap() {
+  clearTimeout(tap?.timer);
+  tap = null;
+}
 const spread = () => {
   const [a, b] = [...touches.values()];
   return {
@@ -553,14 +564,15 @@ const spread = () => {
 book.onpointerdown = (e) => {
   /* in text mode the pointer selects text, so it must not turn pages */
   if (textMode || e.button || turn?.settling) return;
+  /* a tap on a link opens it instead of turning the page */
+  if (e.target.closest(".layer a")) return;
   if (e.isPrimary) touches.clear();
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   book.setPointerCapture(e.pointerId);
   if (touches.size > 1) {
     /* second finger: drop any half-made turn and pinch instead */
     drag = null;
-    clearTimeout(tap?.timer);
-    tap = null;
+    stopTap();
     if (turn) {
       turn = null;
       draw();
@@ -608,7 +620,7 @@ book.onpointermove = (e) => {
   const x = reverse ? -W + 2 * dx : W + 2 * dx * turn.dir;
   const now = performance.now();
   const P = limit({
-    x: Math.max(-W, Math.min(W, x)),
+    x: clamp(x, -W, W),
     y: turn.g + p.y - drag.y,
   });
   drag.vx =
@@ -627,17 +639,14 @@ book.onpointerup = book.onpointercancel = (e) => {
     return;
   }
   if (z > 1) return;
-  const sin = Math.sin(Math.acos(Math.max(-1, Math.min(1, turn.P.x / W))));
+  const sin = Math.sin(turnAngle());
   const stale = performance.now() - d.t > 90 || Math.abs(d.vx) < 250;
-  release(
-    stale ? 0 : Math.max(-12, Math.min(12, -d.vx / (W * Math.max(0.3, sin)))),
-  );
+  release(stale ? 0 : clamp(-d.vx / (W * Math.max(0.3, sin)), -12, 12));
 };
 /* one tap turns the page, two quick taps zoom */
 function tapped(d) {
   const twice = tap && Math.hypot(d.cx - tap.x, d.cy - tap.y) < 30;
-  clearTimeout(tap?.timer);
-  tap = null;
+  stopTap();
   if (twice) return zoomTo(z > 1 ? 1 : 2.5, d.cx, d.cy);
   const dir = d.x < book.clientWidth * (double ? 0.5 : 0.3) ? -1 : 1;
   const doc = pdf;
@@ -651,7 +660,7 @@ function tapped(d) {
   };
 }
 function goTo(value) {
-  const n = Math.max(1, Math.min(N, Math.round(value) || current()));
+  const n = clamp(Math.round(value) || current(), 1, N);
   turn = null;
   drag = null;
   s = double ? Math.floor(n / 2) : n;
@@ -662,6 +671,7 @@ $("page").onchange = (e) => goTo(Number(e.target.value));
 $("page").onfocus = (e) => e.target.select();
 $("next").onclick = () => flip(1);
 $("prev").onclick = () => flip(-1);
+/* settings menu */
 const help = $("keys");
 function openSub(id) {
   for (const b of help.querySelectorAll("[data-sub]")) {
@@ -688,12 +698,13 @@ addEventListener(
     if (!help.open || help.contains(e.target) || $("setbtn").contains(e.target))
       return;
     help.close();
-    if ($("book").contains(e.target)) e.stopPropagation();
+    if (book.contains(e.target)) e.stopPropagation();
   },
   true,
 );
 
-/* page theme and brightness, remembered on this device */
+/* ---------- settings ---------- */
+/* page theme, brightness and sound, remembered on this device */
 const look = { theme: "original", dim: 100, sound: "on" };
 try {
   Object.assign(look, JSON.parse(localStorage.getItem("readscape-look")));
@@ -720,6 +731,7 @@ help.oninput = (e) => {
   saveLook();
 };
 applyLook();
+
 /* ---------- keyboard ---------- */
 /* to add a shortcut, put it in the function for where it should work */
 
@@ -756,7 +768,7 @@ function readingKey(e, key) {
   const forward =
     key === "arrowright" || key === "pagedown" || (space && !e.shiftKey);
 
-  /* these repeat while the key is held */
+  /* up to "g", keys repeat while held */
   if (z > 1 && ARROW_PAN[key]) pan(...ARROW_PAN[key]);
   else if (forward) flip(1);
   else if (key === "arrowleft" || key === "pageup" || space) flip(-1);
@@ -766,7 +778,8 @@ function readingKey(e, key) {
   else if (key === "-") zoomTo(z / 1.5);
   else if (key === "0") zoomTo(1);
   else if (key === "g") $("page").focus();
-  /* these act once per press */ else if (e.repeat) return;
+  else if (e.repeat)
+    return; // the keys below act once per press
   else if (key === "t") $("textmode").click();
   else if (key === "b") $("mark").click();
   else if (key !== "o" && key !== "?") return;
@@ -777,7 +790,7 @@ addEventListener("keydown", (e) => {
   /* leave browser shortcuts such as Alt+Left and Ctrl +/- alone */
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   /* dialogs handle their own keys */
-  if ($("confirm").open || $("marks").open) return;
+  if ($("confirm").open || $("marks").open || $("adder").open) return;
 
   const key = e.key.toLowerCase();
   if (help.open) return menuKey(e, key);
@@ -796,10 +809,11 @@ addEventListener("keydown", (e) => {
 
   if (pdf) readingKey(e, key);
   if (e.repeat) return;
-  if (key === "o") $("file").click();
+  if (key === "o") openAdder();
   if (key === "?") showSettings("sub-hints");
 });
 
+/* ---------- files, full screen and window changes ---------- */
 $("file").onchange = (e) => {
   addFiles([...e.target.files]);
   e.target.value = "";
@@ -817,6 +831,7 @@ addEventListener("drop", (e) => {
   if (!hasFile(e)) return;
   e.preventDefault();
   document.body.classList.remove("over");
+  $("adder").close();
   addFiles([...e.dataTransfer.files]);
 });
 $("full").hidden = !document.fullscreenEnabled;
@@ -824,10 +839,10 @@ $("full").onclick = () =>
   document.fullscreenElement
     ? document.exitFullscreen()
     : document.documentElement.requestFullscreen();
-let timer;
+let resizeTimer;
 addEventListener("resize", () => {
-  clearTimeout(timer);
-  timer = setTimeout(layout, 150);
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(layout, 150);
 });
 
 /* redraw when the window moves to a screen with a different density */
@@ -845,11 +860,15 @@ addEventListener("resize", () => {
 /* ---------- text and links ---------- */
 let textMode = false,
   noteTimer;
-function flashNote(text) {
-  $("note").classList.remove("toast");
+/* replaces any toast or timed message with plain text */
+function setNote(text) {
+  noteEl.classList.remove("toast");
   clearTimeout(noteTimer);
-  $("note").textContent = text;
-  noteTimer = setTimeout(() => ($("note").textContent = ""), 3000);
+  noteEl.textContent = text;
+}
+function flashNote(text) {
+  setNote(text);
+  noteTimer = setTimeout(() => (noteEl.textContent = ""), 3000);
 }
 function showText() {
   const jobs = [...book.querySelectorAll(".page")]
@@ -861,7 +880,8 @@ function showText() {
   });
 }
 async function addLayer(holder, n) {
-  const doc = pdf,
+  const mode = textMode,
+    doc = pdf,
     page = await doc.getPage(n),
     base = page.getViewport({ scale: 1 }),
     scale = Math.min(W / base.width, H / base.height),
@@ -870,18 +890,24 @@ async function addLayer(holder, n) {
     page.getTextContent(),
     page.getAnnotations(),
   ]);
-  if (!textMode || !holder.isConnected || holder.querySelector(".layer"))
+  if (
+    mode !== textMode ||
+    doc !== pdf ||
+    holder.dataset.n != n ||
+    !holder.isConnected ||
+    holder.querySelector(".layer")
+  )
     return null;
   const layer = el("layer", holder);
   layer.style.width = viewport.width + "px";
   layer.style.height = viewport.height + "px";
   layer.style.setProperty("--scale-factor", scale);
-  const text = el("textLayer", layer);
-  await pdfjsLib.renderTextLayer({
-    textContentSource: content,
-    container: text,
-    viewport,
-  }).promise;
+  if (mode)
+    await pdfjsLib.renderTextLayer({
+      textContentSource: content,
+      container: el("textLayer", layer),
+      viewport,
+    }).promise;
   let links = 0;
   for (const note of notes) {
     if (note.subtype !== "Link" || !(note.url || note.dest)) continue;
@@ -912,27 +938,25 @@ async function addLayer(holder, n) {
         }
       };
     }
+    a.draggable = false;
     layer.append(a);
     links++;
   }
   return links > 0 || content.items.some((i) => i.str?.trim());
 }
 function setTextMode(on) {
-  $("note").classList.remove("toast");
   textMode = on;
   $("textmode").ariaPressed = String(on);
   book.classList.toggle("reading-text", on);
-  clearTimeout(noteTimer);
-  $("note").textContent = "";
+  setNote("");
+  for (const l of book.querySelectorAll(".layer")) l.remove();
   if (on) {
-    clearTimeout(tap?.timer);
-    tap = null;
-    if (!turn) showText();
+    stopTap();
   } else {
     getSelection().removeAllRanges();
     $("selmenu").hidden = true;
-    for (const l of book.querySelectorAll(".layer")) l.remove();
   }
+  if (!turn) showText();
 }
 $("textmode").onclick = () => setTextMode(!textMode);
 
@@ -960,14 +984,13 @@ function placeMenu() {
   const r = sel.getRangeAt(0).getBoundingClientRect(),
     w = menu.offsetWidth,
     h = menu.offsetHeight,
+    coarse = matchMedia("(pointer: coarse)").matches,
     /* touch screens show their own menu above, so ours goes below */
-    below = matchMedia("(pointer: coarse)").matches || r.top < h + 16;
+    below = coarse || r.top < h + 16;
   const x = r.left + r.width / 2 - w / 2,
-    y = below
-      ? r.bottom + (matchMedia("(pointer: coarse)").matches ? 28 : 8)
-      : r.top - h - 8;
-  menu.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + "px";
-  menu.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + "px";
+    y = below ? r.bottom + (coarse ? 28 : 8) : r.top - h - 8;
+  menu.style.left = clamp(x, 8, innerWidth - w - 8) + "px";
+  menu.style.top = clamp(y, 8, innerHeight - h - 8) + "px";
 }
 document.addEventListener("selectionchange", placeMenu);
 addEventListener("resize", placeMenu);
@@ -1018,6 +1041,7 @@ function toggleSound() {
   saveLook();
 }
 
+/* show focus outlines only to keyboard users */
 document.addEventListener("keydown", (e) => {
   if (e.key === "Tab") document.body.classList.add("using-keyboard");
 });

@@ -1,8 +1,11 @@
 /*
   Readscape styles, in this order:
   base, welcome card, toolbars and buttons, page area, book and pages,
-  shelf, zoom and settings button, brand, remove dialog, text and links,
-  bookmarks, page themes, settings menu
+  shelf, zoom and settings button, brand, dialogs, text and links,
+  bookmarks, page themes, settings menu, add-a-source dialog
+
+  Order matters: later rules override earlier ones of equal specificity.
+  Shared colours, gradients and fonts are variables on :root.
 */
 
 /* ---------- base ---------- */
@@ -31,6 +34,15 @@
   --accent-hi: #f4ca8b;
   --on: #1a1408;
   --ribbon: #b3263a;
+  --icon: #c3c6d0;
+  --title: #f5f2ea;
+  --white-paper: #dedcd6;
+  --wood: linear-gradient(#8a5d39, #3d2719);
+  --wood-lip: #d9a873;
+  --gold: linear-gradient(#f6d29a, #e3ae66);
+  --gold-hi: linear-gradient(#fadcab, #ecbb75);
+  --display: SUSE, system-ui, sans-serif;
+  --body: Inter, system-ui, sans-serif;
   --glass: linear-gradient(#232733f2, #181b23f2);
   --lift: inset 0 1px #ffffff12, 0 1px 2px #0006, 0 20px 44px -20px #000;
   --edges: repeating-linear-gradient(90deg, #c9c7c1 0 2px, #85847f 2px 3px);
@@ -41,10 +53,7 @@ body {
   flex-direction: column;
   overflow: hidden;
   color: var(--ink);
-  font:
-    14px/1.4 Inter,
-    system-ui,
-    sans-serif;
+  font: 14px/1.4 var(--body);
   -webkit-font-smoothing: antialiased;
   background: radial-gradient(120% 70% at 50% 40%, #1d212d, var(--room) 70%);
   padding-top: env(safe-area-inset-top, 0px);
@@ -100,8 +109,8 @@ body {
   width: 100%;
   height: 14px;
   border-radius: 2px 2px 5px 5px;
-  border-top: 1px solid #d9a873;
-  background: linear-gradient(#8a5d39, #3d2719);
+  border-top: 1px solid var(--wood-lip);
+  background: var(--wood);
   box-shadow: 0 18px 24px -10px #000c;
 }
 .tome {
@@ -121,10 +130,7 @@ body {
   justify-content: center;
   border-radius: 2px 8px 8px 2px;
   color: var(--accent);
-  font:
-    500 15px SUSE,
-    system-ui,
-    sans-serif;
+  font: 500 15px var(--display);
   background:
     linear-gradient(90deg, #0006, #fff2 4%, #0004 7%, #0000 12%),
     linear-gradient(145deg, #3a2c28, #1f1a1c);
@@ -151,11 +157,8 @@ body {
 }
 .hello {
   max-width: 18ch;
-  color: #f5f2ea;
-  font:
-    500 clamp(26px, 4.6vw, 40px) / 1.15 SUSE,
-    system-ui,
-    sans-serif;
+  color: var(--title);
+  font: 500 clamp(26px, 4.6vw, 40px) / 1.15 var(--display);
   letter-spacing: -0.02em;
   text-wrap: balance;
 }
@@ -170,14 +173,19 @@ body {
   padding: 0 28px;
   border-radius: 999px;
   font-weight: 600;
-  background: linear-gradient(#f6d29a, #e3ae66);
+  background: var(--gold);
   box-shadow:
     inset 0 1px #fff7,
     0 10px 24px -10px #e9b872aa;
 }
 #drop:hover .primary,
 .over #drop .primary {
-  background: linear-gradient(#fadcab, #ecbb75);
+  background: var(--gold-hi);
+}
+#msg {
+  max-width: 24ch;
+  font-size: 13px;
+  line-height: 1.5;
 }
 #msg:not(:empty) {
   margin-top: 12px;
@@ -265,7 +273,7 @@ footer .round,
 #actions .round {
   width: 34px;
   height: 34px;
-  color: #c3c6d0;
+  color: var(--icon);
 }
 footer .round:hover,
 #actions .round:hover {
@@ -293,10 +301,7 @@ footer svg,
   justify-content: center;
   height: 36px;
   padding: 0 14px;
-  font:
-    500 13px Inter,
-    system-ui,
-    sans-serif;
+  font: 500 13px var(--body);
   color: var(--ink);
   background: transparent;
   border: 0;
@@ -319,7 +324,6 @@ footer svg,
 }
 .primary:hover {
   background: var(--accent-hi);
-  color: var(--on);
 }
 .round {
   width: 36px;
@@ -348,10 +352,7 @@ footer .btn,
 #page {
   width: 56px;
   height: 28px;
-  font:
-    500 16px Inter,
-    system-ui,
-    sans-serif;
+  font: 500 16px var(--body);
   text-align: center;
   color: var(--ink);
   background: var(--hover);
@@ -395,16 +396,11 @@ main {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
-#msg {
-  max-width: 24ch;
-  font-size: 13px;
-  line-height: 1.5;
-}
 
 /* ---------- book and turning pages ---------- */
 #book {
   position: relative;
-  z-index: 6; /* a turning page lifts over the toolbars and note */
+  z-index: 6; /* a turning page lifts over the footer and note, not the top buttons */
   touch-action: none;
   user-select: none;
   cursor: grab;
@@ -427,7 +423,7 @@ main {
   display: grid;
   place-items: center;
   overflow: hidden;
-  --paper: #dedcd6;
+  --paper: var(--white-paper);
   background: color-mix(in srgb, var(--paper) calc(var(--dim, 1) * 100%), #000);
   clip-path: var(--r); /* inner pages curve into the binding */
 }
@@ -521,7 +517,8 @@ main {
   left: calc(100% - 10px);
   border-radius: 0 11px 11px 0;
 }
-#bar.solo :is(#prev, #next, #count) {
+/* a one-page book has nothing to turn or bookmark */
+#bar.solo :is(#prev, #next, #count, #mark) {
   display: none;
 }
 
@@ -570,9 +567,8 @@ main {
   height: 18px;
   border-radius: 0 0 4px 4px;
   background:
-    repeating-linear-gradient(177deg, #0000 0 5px, #0002 5px 6px),
-    linear-gradient(#8a5d39, #3d2719);
-  border-top: 1px solid #d9a873;
+    repeating-linear-gradient(177deg, #0000 0 5px, #0002 5px 6px), var(--wood);
+  border-top: 1px solid var(--wood-lip);
   box-shadow: 0 18px 24px -8px #000b;
 }
 .card {
@@ -674,10 +670,7 @@ main {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font:
-    600 clamp(8px, calc(var(--t) * 0.45), 14px) / 1 Inter,
-    system-ui,
-    sans-serif;
+  font: 600 clamp(8px, calc(var(--t) * 0.45), 14px) / 1 var(--body);
 }
 .card .leaves {
   width: var(--t);
@@ -700,7 +693,7 @@ main {
   width: 70%;
   height: 3px;
   top: calc((1 - var(--read)) * (100% - 3px));
-  background: #b3263a;
+  background: var(--ribbon);
 }
 .started .ribbon {
   display: block;
@@ -730,11 +723,8 @@ main {
   white-space: nowrap;
   text-overflow: ellipsis;
   letter-spacing: -0.015em;
-  color: #f5f2ea;
-  font:
-    500 clamp(21px, 3dvh, 28px) / 1.3 SUSE,
-    system-ui,
-    sans-serif;
+  color: var(--title);
+  font: 500 clamp(21px, 3dvh, 28px) / 1.3 var(--display);
 }
 #meta {
   margin-top: 4px;
@@ -758,13 +748,13 @@ main {
   min-width: 128px;
   margin: 0 6px;
   font-weight: 600;
-  background: linear-gradient(#f6d29a, #e3ae66);
+  background: var(--gold);
   box-shadow:
     inset 0 1px #fff7,
     0 6px 16px -8px #e9b872aa;
 }
 #read:hover {
-  background: linear-gradient(#fadcab, #ecbb75);
+  background: var(--gold-hi);
 }
 /* hairlines set remove and add apart from reading */
 #remove,
@@ -817,13 +807,10 @@ body:not(.using-keyboard) *:focus {
   outline: none !important;
 }
 
-/* ---------- zoom and shortcuts ---------- */
-#desk {
+/* ---------- zoom and settings button ---------- */
+/* clip only when zoomed, so a turning page is never cut off */
+#desk.zoomed {
   overflow: hidden;
-}
-/* don't cut off a turning page at the top and bottom */
-#desk:not(.zoomed) {
-  overflow: visible;
 }
 #desk.zoomed #book {
   cursor: move;
@@ -835,10 +822,10 @@ body:not(.using-keyboard) *:focus {
 }
 #setbtn {
   position: fixed;
-  z-index: 4;
+  z-index: 7; /* stays above a turning page (#book is 6) */
   right: 16px;
   top: calc(16px + env(safe-area-inset-top, 0px));
-  color: #c3c6d0;
+  color: var(--icon);
   background: #1b1e27d9;
   border: 1px solid var(--line);
   box-shadow:
@@ -859,10 +846,7 @@ body:not(.using-keyboard) *:focus {
   padding: 12px max(20px, env(safe-area-inset-left, 0px)) 4px;
 }
 .wordmark {
-  font:
-    500 22px/1.15 SUSE,
-    system-ui,
-    sans-serif;
+  font: 500 22px/1.15 var(--display);
   letter-spacing: -0.01em;
 }
 .credit {
@@ -893,10 +877,10 @@ body:not(.using-keyboard) *:focus {
   }
 }
 
-/* ---------- remove confirmation ---------- */
-#confirm {
+/* ---------- dialogs: remove confirmation ---------- */
+#confirm,
+#adder {
   margin: auto;
-  width: min(360px, calc(100% - 32px));
   padding: 22px 24px 18px;
   border-radius: 20px;
   color: var(--ink);
@@ -904,15 +888,18 @@ body:not(.using-keyboard) *:focus {
   border: 1px solid var(--line);
   box-shadow: 0 32px 80px -24px #000;
 }
+#confirm {
+  width: min(360px, calc(100% - 32px));
+}
+#adder {
+  width: min(400px, calc(100% - 32px));
+}
 #confirm::backdrop {
   backdrop-filter: blur(4px);
   background: #05060999;
 }
 #confirm h2 {
-  font:
-    500 22px/1.3 SUSE,
-    system-ui,
-    sans-serif;
+  font: 500 22px/1.3 var(--display);
 }
 #confirm p {
   margin-top: 8px;
@@ -1000,11 +987,8 @@ body:not(.using-keyboard) *:focus {
 }
 #selmenu .btn {
   height: 32px;
-  padding: 0 14px;
   border-radius: 999px;
-  background: transparent;
   color: #fff;
-  box-shadow: none;
 }
 #selmenu .btn:hover {
   background: #ffffff1f;
@@ -1018,9 +1002,6 @@ footer #textmode[aria-pressed="true"] {
 #mark.saved svg {
   fill: var(--ribbon);
   stroke: #ff7a8c;
-}
-#bar.solo #mark {
-  display: none;
 }
 .flag {
   position: absolute;
@@ -1039,7 +1020,7 @@ footer #textmode[aria-pressed="true"] {
 }
 #marksbtn {
   position: fixed;
-  z-index: 4;
+  z-index: 7; /* stays above a turning page (#book is 6) */
   top: calc(16px + env(safe-area-inset-top, 0px));
   right: 60px;
   background: var(--glass);
@@ -1107,10 +1088,7 @@ footer #textmode[aria-pressed="true"] {
   padding: 20px 16px 8px 24px;
 }
 #marks h2 {
-  font:
-    500 22px/1.3 SUSE,
-    system-ui,
-    sans-serif;
+  font: 500 22px/1.3 var(--display);
   letter-spacing: -0.015em;
 }
 #marksub {
@@ -1174,7 +1152,7 @@ footer #textmode[aria-pressed="true"] {
   flex: none;
   width: 52px;
   min-height: 72px;
-  background: #dedcd6;
+  background: var(--white-paper);
   border-radius: 3px 7px 7px 3px;
   overflow: hidden;
   box-shadow: 0 6px 14px -4px #000a;
@@ -1198,10 +1176,7 @@ footer #textmode[aria-pressed="true"] {
   display: block;
 }
 #marklist b {
-  font:
-    500 16px/1.4 SUSE,
-    system-ui,
-    sans-serif;
+  font: 500 16px/1.4 var(--display);
 }
 #marklist small {
   margin-top: 2px;
@@ -1394,7 +1369,7 @@ body.using-keyboard #keys label:has(:focus-visible) {
   height: 18px;
   border-radius: 50%;
   border: 1px solid #ffffff40;
-  background: #dedcd6;
+  background: var(--white-paper);
 }
 #keys label:has([value="sepia"])::before {
   background: #e6d2a8;
@@ -1469,7 +1444,7 @@ body.using-keyboard #keys label:has(:focus-visible) {
   gap: 8px;
   padding: 4px 0;
   font-size: 12.5px;
-  color: #c3c6d0;
+  color: var(--icon);
 }
 #keys dd {
   display: flex;
@@ -1479,10 +1454,7 @@ body.using-keyboard #keys label:has(:focus-visible) {
   min-width: 22px;
   padding: 0 6px;
   text-align: center;
-  font:
-    500 11px/20px Inter,
-    system-ui,
-    sans-serif;
+  font: 500 11px/20px var(--body);
   color: var(--ink);
   border-radius: 6px;
   background: #ffffff0a;
@@ -1499,4 +1471,111 @@ body.using-keyboard #keys label:has(:focus-visible) {
     right: 0;
     max-height: calc(100dvh - 280px);
   }
+}
+
+/* ---------- dialogs: add a source ---------- */
+#adder {
+  padding: 16px 20px 20px;
+}
+#adder::backdrop {
+  backdrop-filter: blur(4px);
+  background: #05060999;
+}
+#adder header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+#adder h2 {
+  flex: 1;
+  font: 500 20px/1.3 var(--display);
+  color: var(--title);
+}
+#adder header svg {
+  color: var(--soft);
+}
+#addclose,
+#wikiclose {
+  margin-right: -8px;
+}
+#wikiback {
+  margin-left: -8px;
+}
+.options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 22px 10px 18px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.option:hover {
+  background: var(--hover);
+  border-color: #e9b87266;
+}
+.option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.option svg {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 12px;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.option b {
+  font-weight: 600;
+}
+.option small,
+#adder .hint {
+  color: var(--soft);
+  font-size: 12px;
+}
+#choose .hint {
+  margin-top: 14px;
+  text-align: center;
+}
+#wikiurl {
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  font: 16px var(--body);
+  color: inherit;
+  background: var(--room);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+#wikiurl:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+#wikiurl[aria-invalid="true"] {
+  border-color: #ff9a9a;
+}
+#wikimsg {
+  margin: 8px 0 12px;
+}
+#adder #wikimsg.error {
+  color: #ff9a9a;
+}
+#wikigo {
+  width: 100%;
+  height: 42px;
+}
+#wikigo:disabled {
+  opacity: 0.6;
 }
